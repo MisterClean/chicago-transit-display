@@ -28,7 +28,9 @@ cp server/.env.example server/.env
 npm run dev:server
 ```
 
-After establishing applicable live-feed rights and required written name/mark permission, set `DIVVY_ENABLED=true` in `server/.env` for station counts and undocked bikes. An API key is not required, but public availability does not establish launch permission. Allow up to 60 seconds for the first live observations. CTA bus and train predictions need separate `CTA_BUS_API_KEY` and `CTA_TRAIN_API_KEY` values in the same file, followed by a backend restart. With an automatically downloaded schedule, CTA and Metra show published departures while realtime is not configured. Providers without either source stay marked **Not connected**.
+Set `CTA_GTFS_RT_API_KEY` in `server/.env` for live CTA bus and train predictions, then restart the backend. The [CTA GTFS Realtime feed](https://transitdata.transitchicago.com/) uses one key for both modes. With an automatically downloaded schedule, CTA and Metra show published departures while realtime is not configured. Providers without either source stay marked **Not connected**.
+
+After establishing applicable live-feed rights and required written name/mark permission, set `DIVVY_ENABLED=true` in `server/.env` for station counts and undocked bikes. An API key is not required, but public availability does not establish launch permission. Allow up to 60 seconds for the first live observations.
 
 The server automatically downloads CTA and Metra schedules at startup and refreshes them daily. Existing cached schedules are available immediately while downloads run in the background. On the first run, scheduled cards show a loading message until the import completes. Failed downloads keep the last valid schedule and retry after 15 minutes. Generated timetable JSON stays in `server/data/runtime/`, which is excluded from Git. No manual import is required.
 
@@ -37,7 +39,7 @@ Use **Customize** to choose from the live catalog. If this browser previously se
 ## What works
 
 - Pin separate CTA bus stops, CTA stations, Metra places, and Divvy stations. Filter routes/destinations and choose one to five arrivals per direction.
-- Find places around a fixed Chicago entrance using a keyboard-accessible list and a Protomaps map. Use GPS only on request, edit coordinates, or submit an address when Geocodio is configured.
+- Find places around a fixed Chicago entrance using a keyboard-accessible list and a Protomaps map. Applying a new pin selects nearby CTA, Metra, and Divvy stops and stations by default. You can also keep your current pins. Nearby Divvy vehicle searches follow the new pin.
 - Recompute nearby Divvy e-bike/scooter search rules from fresh available vehicles. Scooter results require positively classified vehicles in the enabled feed; this is not a promise of citywide scooter coverage.
 - Keep observed zero, unknown, closed, stale, missing, and disconnected states distinct. No indefinite “Due” predictions and no offline vehicle inventory presented as current.
 - Save in this browser, import/export JSON, or copy an independent display link. Shared links omit the private display label and preserve the selected data mode.
@@ -48,8 +50,7 @@ Use **Customize** to choose from the live catalog. If this browser previously se
 
 | Source | MVP support | Required setup |
 | --- | --- | --- |
-| CTA Bus Tracker | Native arrivals adapter, shared collector, current stop catalog | Server API key; authenticated deployment verification |
-| CTA Train Tracker | Native arrivals adapter preserving schedule/delay/approaching flags | Separate server API key; authenticated deployment verification |
+| CTA GTFS Realtime | Live bus and rail predictions using the Trip Updates feed | One server API key for both modes |
 | Divvy GBFS 2.x | Station information/status, type classification, eligible free vehicles | Explicit feed enablement after reviewing applicable live-data terms |
 | CTA GTFS schedules | Published bus and rail departures when realtime is not configured | Automatic startup and daily refresh |
 | Metra | Places, routes and published scheduled departures | Automatic schedule refresh; realtime adapter not implemented |

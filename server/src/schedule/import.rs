@@ -272,6 +272,11 @@ pub fn import_feed<R: Read + Seek>(
         trips,
         destinations: vec![],
         stops: BTreeMap::new(),
+        rail_platforms: stop_map
+            .iter()
+            .filter(|(_, place)| place.starts_with("cta:rail_station:"))
+            .map(|(stop, place)| (stop.clone(), place.clone()))
+            .collect(),
         frequency_stops: HashSet::new(),
         untimed_stops: HashSet::new(),
     };
@@ -334,7 +339,14 @@ pub fn import_feed<R: Read + Seek>(
                 (feed.destinations.len() - 1) as u32
             })
         };
-        let call = Call(trip, time, sequence, destination);
+        // CTA's GTFS platform IDs are numeric, and two platforms can have
+        // different headsigns even when the same trip visits both.
+        let platform = if place.starts_with("cta:rail_station:") {
+            stop.parse().ok()
+        } else {
+            None
+        };
+        let call = Call(trip, time, sequence, destination, platform);
         if let Some(periods) = frequencies.get(&trip) {
             if periods.iter().any(|p| !p.3) {
                 feed.frequency_stops.insert(place.clone());
@@ -368,7 +380,7 @@ pub fn import_feed<R: Read + Seek>(
                 feed.stops
                     .get_mut(&place)
                     .unwrap()
-                    .push(Call(call.0, at, call.2, call.3));
+                    .push(Call(call.0, at, call.2, call.3, call.4));
             }
         }
     }

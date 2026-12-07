@@ -190,7 +190,7 @@ async fn no_key_uses_schedule_and_does_not_register_realtime_demand() {
         .await;
     assert_eq!(board.cards[0].state, "ready");
     assert_eq!(board.cards[0].events.len(), 1);
-    assert!(state.cache.read().await.demand.is_empty());
+    assert!(state.cache.read().await.cta_demand.is_none());
     let p = board.providers.iter().find(|p| p.id == "cta_rail").unwrap();
     assert_eq!(p.active_source, "schedule");
     assert!(!p.realtime_configured);
@@ -198,28 +198,19 @@ async fn no_key_uses_schedule_and_does_not_register_realtime_demand() {
 }
 #[tokio::test]
 async fn configured_realtime_never_fills_empty_predictions_with_schedules() {
-    use near_and_next_server::providers::TransitSnapshot;
     let state = AppState::new(Settings {
-        rail_key: Some("fixture-key".into()),
+        gtfs_rt_key: Some("fixture-key".into()),
         ..Default::default()
     })
     .unwrap()
     .with_schedules(fixture(&[]))
     .unwrap();
     let now = instant("2026-09-16T15:00:00Z");
-    state
-        .cache
-        .write()
-        .await
-        .demand
-        .insert(selection().place_id, now);
-    state.cache.write().await.transit.insert(
-        selection().place_id,
-        TransitSnapshot {
-            events: vec![],
-            freshness: Freshness::new(now, None, 90, 180),
-        },
-    );
+    state.cache.write().await.cta = Some(CtaSnapshot {
+        rail_mapped: true,
+        freshness: Freshness::new(now, None, 90, 180),
+        stops: HashMap::new(),
+    });
     let board = state
         .board(
             BoardQuery {
@@ -368,7 +359,7 @@ async fn successful_refresh_replaces_disk_and_memory_without_losing_dynamic_stat
         let mut cache = state.cache.write().await;
         cache.catalog.places.push(station.clone());
         cache.places.insert(station.id.clone(), station.clone());
-        cache.demand.insert(selection().place_id, now);
+        cache.cta_demand = Some(now);
         cache.divvy_demand = Some(now);
         cache.failed.insert("divvy".into(), "Fixture failure");
     }
@@ -387,7 +378,7 @@ async fn successful_refresh_replaces_disk_and_memory_without_losing_dynamic_stat
     assert_eq!(cache.schedules.feeds[0].info.version, "cta-replacement");
     assert_eq!(cache.places[&station.id].name, station.name);
     assert!(cache.catalog.places.iter().any(|p| p.id == station.id));
-    assert_eq!(cache.demand[&selection().place_id], now);
+    assert_eq!(cache.cta_demand, Some(now));
     assert_eq!(cache.divvy_demand, Some(now));
     assert_eq!(cache.failed["divvy"], "Fixture failure");
     assert!(!cache.schedule_refreshing);

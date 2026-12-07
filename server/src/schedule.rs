@@ -7,6 +7,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs::File,
     io::BufReader,
+    num::NonZeroU32,
     path::Path,
 };
 
@@ -28,9 +29,15 @@ pub struct Trip {
     pub route: String,
     pub color: Option<String>,
 }
-/// Trip index, seconds since service-day start, stop sequence, destination index.
+/// Trip index, service-day seconds, stop sequence, destination index, and CTA rail platform ID.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Call(pub u32, pub u32, pub u32, pub u32);
+pub struct Call(
+    pub u32,
+    pub u32,
+    pub u32,
+    pub u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub Option<NonZeroU32>,
+);
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Feed {
     pub operator: String,
@@ -39,6 +46,8 @@ pub struct Feed {
     pub trips: Vec<Trip>,
     pub destinations: Vec<String>,
     pub stops: BTreeMap<String, Vec<Call>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) rail_platforms: BTreeMap<String, String>,
     pub frequency_stops: HashSet<String>,
     pub untimed_stops: HashSet<String>,
 }
@@ -125,6 +134,13 @@ impl ScheduleStore {
                         return Err("Invalid scheduled stop time");
                     }
                 }
+            }
+            if feed.rail_platforms.iter().any(|(stop, station)| {
+                feed.operator != "cta"
+                    || stop.is_empty()
+                    || !station.starts_with("cta:rail_station:")
+            }) {
+                return Err("Invalid CTA rail platform mapping");
             }
         }
         Ok(())

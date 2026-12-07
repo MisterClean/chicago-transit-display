@@ -25,9 +25,8 @@ pub fn allowed_url(url: &Url) -> bool {
         && matches!(
             url.host_str(),
             Some(
-                "www.ctabustracker.com"
-                    | "www.transitchicago.com"
-                    | "lapi.transitchicago.com"
+                "www.transitchicago.com"
+                    | "transitdata.transitchicago.com"
                     | "gbfs.divvybikes.com"
                     | "gbfs.lyft.com"
                     | "api.geocod.io"

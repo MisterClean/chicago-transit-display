@@ -1,6 +1,7 @@
 use crate::{
     catalog,
     domain::*,
+    gtfs_realtime,
     providers::*,
     transport::{self, FeedError},
 };
@@ -8,12 +9,11 @@ use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use reqwest::{Client, Url};
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
-use tokio::sync::{RwLock, Semaphore};
+use tokio::sync::{Notify, RwLock, Semaphore};
 
 #[derive(Clone, Default)]
 pub struct Settings {
-    pub bus_key: Option<String>,
-    pub rail_key: Option<String>,
+    pub gtfs_rt_key: Option<String>,
     pub geocodio_key: Option<String>,
     pub divvy_enabled: bool,
 }
@@ -21,8 +21,7 @@ impl Settings {
     pub fn from_env() -> Self {
         let key = |name| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
         Self {
-            bus_key: key("CTA_BUS_API_KEY"),
-            rail_key: key("CTA_TRAIN_API_KEY"),
+            gtfs_rt_key: key("CTA_GTFS_RT_API_KEY"),
             geocodio_key: key("GEOCODIO_API_KEY"),
             divvy_enabled: std::env::var("DIVVY_ENABLED").is_ok_and(|v| v == "true"),
         }
@@ -30,8 +29,8 @@ impl Settings {
     pub fn providers(&self, failed: &HashMap<String, &'static str>) -> Vec<Provider> {
         let cta_terms = "https://www.transitchicago.com/developers/terms/";
         [
-            ("cta_bus", "CTA Bus", self.bus_key.is_some(), "Add a CTA Bus Tracker key to connect live predictions.", "Data provided by Chicago Transit Authority", cta_terms),
-            ("cta_rail", "CTA Rail", self.rail_key.is_some(), "Add a CTA Train Tracker key to connect live predictions.", "Data provided by Chicago Transit Authority", cta_terms),
+            ("cta_bus", "CTA Bus", self.gtfs_rt_key.is_some(), "Add a CTA GTFS Realtime key to connect live predictions.", "Data provided by Chicago Transit Authority", cta_terms),
+            ("cta_rail", "CTA Rail", self.gtfs_rt_key.is_some(), "Add a CTA GTFS Realtime key to connect live predictions.", "Data provided by Chicago Transit Authority", cta_terms),
             ("metra", "Metra", false, "Import the Metra schedule feed to show published departures. Realtime is not connected.", "Metra data. Not sponsored or operated by Metra.", "https://metra.com/sites/default/files/assets/developers/gtfs_license_agreement.pdf"),
             ("divvy", "Divvy", self.divvy_enabled, "Optional GBFS integration. Public launch requires confirmed live-data rights and any required written name/mark permission; see docs/mobility-compliance-review.md.", "Divvy availability data provided by Lyft / Divvy", "https://divvybikes.com/data-license-agreement"),
             ("lime", "Lime", false, "Disabled pending display and aggregation permission.", "Lime integration is not enabled", "https://www.li.me/legal/public-gbfs-terms"),
@@ -46,8 +45,7 @@ impl Settings {
     }
     pub fn enabled(&self, id: &str) -> bool {
         match id {
-            "cta_bus" => self.bus_key.is_some(),
-            "cta_rail" => self.rail_key.is_some(),
+            "cta_bus" | "cta_rail" => self.gtfs_rt_key.is_some(),
             "divvy" => self.divvy_enabled,
             _ => false,
         }
@@ -60,9 +58,9 @@ pub struct Cache {
     pub schedule_error: Option<&'static str>,
     pub catalog: Catalog,
     pub places: HashMap<String, Place>,
-    pub demand: HashMap<String, DateTime<Utc>>,
+    pub cta_demand: Option<DateTime<Utc>>,
     pub divvy_demand: Option<DateTime<Utc>>,
-    pub transit: HashMap<String, TransitSnapshot>,
+    pub cta: Option<CtaSnapshot>,
     pub stations: HashMap<String, StationSnapshot>,
     pub vehicles: Vec<Vehicle>,
     pub vehicles_freshness: Option<Freshness>,
@@ -83,9 +81,9 @@ impl Cache {
                 .map(|p| (p.id.clone(), p.clone()))
                 .collect(),
             catalog,
-            demand: HashMap::new(),
+            cta_demand: None,
             divvy_demand: None,
-            transit: HashMap::new(),
+            cta: None,
             stations: HashMap::new(),
             vehicles: vec![],
             vehicles_freshness: None,
@@ -96,14 +94,17 @@ impl Cache {
         }
     }
     pub fn cleanup(&mut self, now: DateTime<Utc>) {
-        self.demand
-            .retain(|_, seen| *seen > now - ChronoDuration::minutes(5));
-        self.transit.retain(|id, snap| {
-            if snap.freshness.expires_at <= now {
-                snap.events.clear();
-            }
-            self.demand.contains_key(id)
-        });
+        if self
+            .cta_demand
+            .is_some_and(|seen| seen <= now - ChronoDuration::minutes(5))
+        {
+            self.cta_demand = None;
+        }
+        if let Some(snapshot) = &mut self.cta
+            && snapshot.freshness.expires_at <= now
+        {
+            snapshot.stops.clear();
+        }
         for snapshot in self.stations.values_mut() {
             if snapshot.freshness.expires_at <= now {
                 snapshot.availability = Availability {
@@ -117,34 +118,6 @@ impl Cache {
         }
         self.vehicles.retain(|v| v.freshness.expires_at > now);
     }
-    fn register(&mut self, place: &Place, now: DateTime<Utc>) -> bool {
-        if place.provider_id == "divvy" {
-            self.divvy_demand = Some(now);
-            return true;
-        }
-        let cap = if place.provider_id == "cta_bus" {
-            100
-        } else {
-            8
-        };
-        if self.demand.contains_key(&place.id)
-            || self
-                .demand
-                .keys()
-                .filter(|id| {
-                    self.places
-                        .get(*id)
-                        .is_some_and(|p| p.provider_id == place.provider_id)
-                })
-                .count()
-                < cap
-        {
-            self.demand.insert(place.id.clone(), now);
-            true
-        } else {
-            false
-        }
-    }
 }
 #[derive(Clone)]
 pub struct AppState {
@@ -152,6 +125,7 @@ pub struct AppState {
     pub cache: Arc<RwLock<Cache>>,
     pub client: Client,
     pub geocode_slots: Arc<Semaphore>,
+    pub(crate) cta_wake: Arc<Notify>,
 }
 impl AppState {
     pub fn new(settings: Settings) -> Result<Self, Box<dyn std::error::Error>> {
@@ -164,6 +138,7 @@ impl AppState {
             cache: Arc::new(RwLock::new(Cache::new(catalog))),
             client: transport::client()?,
             geocode_slots: Arc::new(Semaphore::new(1)),
+            cta_wake: Arc::new(Notify::new()),
         })
     }
     /// Install a fully validated store before starting collectors or accepting requests.
@@ -275,13 +250,8 @@ impl AppState {
                 cards.push(card);
                 continue;
             }
-            if !cache.register(&place, now) {
-                card.state = "unavailable".into();
-                card.message = Some("This server has reached its active-stop budget. Try again after an unused board expires.".into());
-                cards.push(card);
-                continue;
-            }
             if place.provider_id == "divvy" {
+                cache.divvy_demand = Some(now);
                 if let Some(snapshot) = cache.stations.get(&place.source_id) {
                     let mut freshness = snapshot.freshness.clone();
                     freshness.update(now);
@@ -308,61 +278,11 @@ impl AppState {
                 } else {
                     unavailable_or_loading(&mut card, &cache, "divvy");
                 }
-            } else if let Some(snapshot) = cache.transit.get(&place.id) {
-                let mut freshness = snapshot.freshness.clone();
-                freshness.update(now);
-                let mut direction_counts = HashMap::new();
-                card.events = snapshot
-                    .events
-                    .iter()
-                    .filter(|e| {
-                        e.freshness.expires_at > now
-                            && (e.status == "delayed"
-                                || e.status == "unknown"
-                                || e.expected_at
-                                    .or(e.scheduled_at)
-                                    .is_none_or(|t| t >= now - ChronoDuration::seconds(30)))
-                    })
-                    .filter(|e| {
-                        selection.route.as_ref().is_none_or(|r| *r == e.route)
-                            && selection
-                                .destination
-                                .as_ref()
-                                .is_none_or(|d| d.eq_ignore_ascii_case(&e.destination))
-                    })
-                    .filter(|event| {
-                        let count = direction_counts
-                            .entry((&event.route, &event.destination))
-                            .or_insert(0_usize);
-                        *count += 1;
-                        *count <= selection.limit.max(2)
-                    })
-                    .take(100)
-                    .cloned()
-                    .map(|mut e| {
-                        e.freshness.update(now);
-                        e
-                    })
-                    .collect();
-                card.state = if freshness.state == "unavailable" {
-                    "unavailable"
-                } else if freshness.state == "stale" {
-                    "stale"
-                } else if card.events.is_empty() {
-                    "empty"
-                } else {
-                    "ready"
-                }
-                .into();
-                if card.events.is_empty() {
-                    card.message = Some(
-                        "No live predictions for this selection. Service may still be running."
-                            .into(),
-                    );
-                }
-                card.freshness = Some(freshness);
             } else {
-                unavailable_or_loading(&mut card, &cache, &place.provider_id);
+                if cache.cta_demand.replace(now).is_none() {
+                    self.cta_wake.notify_one();
+                }
+                fill_cta_card(&mut card, &cache, &selection, now);
             }
             if card.state == "unavailable" && card.freshness.is_some() {
                 card.message = Some(
@@ -458,10 +378,19 @@ impl AppState {
             cards.push(card);
         }
         let providers = self.providers(&cache, now);
+        let next_poll_after_s = if self.settings.gtfs_rt_key.is_some()
+            && cards.iter().any(|card| {
+                gtfs_realtime::PROVIDERS.contains(&card.provider_id.as_str())
+                    && card.state == "loading"
+            }) {
+            5
+        } else {
+            30
+        };
         BoardResponse {
             schema_version: 1,
             server_time: now,
-            next_poll_after_s: 30,
+            next_poll_after_s,
             catalog_version: cache.catalog.version.clone(),
             cards,
             attributions: vec![
@@ -476,6 +405,98 @@ impl AppState {
         }
     }
 }
+
+fn fill_cta_card(card: &mut BoardCard, cache: &Cache, selection: &Selection, now: DateTime<Utc>) {
+    let Some(snapshot) = &cache.cta else {
+        if let Some(message) = cache.failed.get(&card.provider_id) {
+            card.state = "unavailable".into();
+            card.message = Some((*message).into());
+        } else {
+            card.state = "loading".into();
+            card.message = Some("Loading CTA GTFS Realtime predictions.".into());
+        }
+        return;
+    };
+    if card.provider_id == "cta_rail" && !snapshot.rail_mapped {
+        card.state = if cache.schedule_refreshing
+            || cache
+                .schedules
+                .feed("cta_rail")
+                .is_some_and(|feed| !feed.rail_platforms.is_empty())
+        {
+            "loading"
+        } else {
+            "unavailable"
+        }
+        .into();
+        card.message = Some(
+            "Waiting for CTA's timetable to match live platform updates to this station.".into(),
+        );
+        return;
+    }
+
+    let mut freshness = snapshot.freshness.clone();
+    freshness.update(now);
+    let mut direction_counts = HashMap::new();
+    card.events = snapshot
+        .stops
+        .get(&selection.place_id)
+        .into_iter()
+        .flatten()
+        .filter(|event| {
+            event.freshness.expires_at > now
+                && event
+                    .expected_at
+                    .is_some_and(|time| time >= now - ChronoDuration::seconds(30))
+                && selection
+                    .route
+                    .as_ref()
+                    .is_none_or(|route| *route == event.route)
+                && selection
+                    .destination
+                    .as_ref()
+                    .is_none_or(|destination| destination.eq_ignore_ascii_case(&event.destination))
+        })
+        .filter(|event| {
+            let count = direction_counts
+                .entry((&event.route, &event.destination))
+                .or_insert(0);
+            *count += 1;
+            *count <= selection.limit.max(2)
+        })
+        .take(100)
+        .cloned()
+        .map(|mut event| {
+            event.freshness.update(now);
+            event
+        })
+        .collect();
+    card.state = match freshness.state.as_str() {
+        "unavailable" => "unavailable",
+        "stale" => "stale",
+        _ if card.events.is_empty() => "empty",
+        _ => "ready",
+    }
+    .into();
+    card.freshness = Some(freshness);
+    if card.state == "empty" {
+        let mut scheduled = BoardCard::placeholder(&selection.id, None);
+        if let Some(feed) = cache.schedules.feed(&card.provider_id) {
+            feed.fill_card(&mut scheduled, selection, now);
+        }
+        card.message = Some(if scheduled.state == "empty" {
+            let route = selection
+                .route
+                .as_deref()
+                .map(|route| format!(" for {route}"))
+                .unwrap_or_default();
+            format!("CTA's timetable shows no departures{route} at this stop in the next 3 hours.")
+        } else {
+            "CTA has no live predictions for this selection. Service may still be running.".into()
+        });
+    }
+}
+
 fn unavailable_or_loading(card: &mut BoardCard, cache: &Cache, provider: &str) {
     if let Some(message) = cache.failed.get(provider) {
         card.state = "unavailable".into();
@@ -489,11 +510,8 @@ fn unavailable_or_loading(card: &mut BoardCard, cache: &Cache, provider: &str) {
 }
 
 pub fn start_collectors(state: AppState) {
-    if state.settings.bus_key.is_some() {
-        tokio::spawn(transit_loop(state.clone(), "cta_bus"));
-    }
-    if state.settings.rail_key.is_some() {
-        tokio::spawn(transit_loop(state.clone(), "cta_rail"));
+    if let Some(key) = &state.settings.gtfs_rt_key {
+        tokio::spawn(gtfs_realtime::collect(state.clone(), key.clone()));
     }
     if state.settings.divvy_enabled {
         tokio::spawn(divvy_loop(state.clone()));
@@ -504,98 +522,6 @@ pub fn start_collectors(state: AppState) {
             state.cache.write().await.cleanup(Utc::now());
         }
     });
-}
-
-async fn transit_loop(state: AppState, provider: &'static str) {
-    let mut failures = 0_u32;
-    loop {
-        // Cold-start delay also prevents process restarts resetting a burst budget.
-        tokio::time::sleep(Duration::from_secs(30)).await;
-        let mut places = {
-            let mut cache = state.cache.write().await;
-            cache.cleanup(Utc::now());
-            cache
-                .demand
-                .keys()
-                .filter_map(|id| cache.places.get(id))
-                .filter(|p| p.provider_id == provider)
-                .cloned()
-                .collect::<Vec<_>>()
-        };
-        places.sort_by(|a, b| a.id.cmp(&b.id));
-        if places.is_empty() {
-            continue;
-        }
-        let mut failure = None;
-        let chunk_size = if provider == "cta_bus" { 10 } else { 1 };
-        for batch in places.chunks(chunk_size) {
-            let now = Utc::now();
-            let ids = batch
-                .iter()
-                .map(|p| p.source_id.clone())
-                .collect::<Vec<_>>();
-            let response = if provider == "cta_bus" {
-                let mut url =
-                    Url::parse("https://www.ctabustracker.com/bustime/api/v3/getpredictions")
-                        .expect("constant URL");
-                url.query_pairs_mut()
-                    .append_pair("key", state.settings.bus_key.as_deref().unwrap_or_default())
-                    .append_pair("stpid", &ids.join(","))
-                    .append_pair("format", "json")
-                    .append_pair("unixTime", "true");
-                match transport::json(&state.client, url, 2_000_000).await {
-                    Ok(root) => parse_bus(&root, &ids, now),
-                    Err(error) => Err(error),
-                }
-            } else {
-                let mut url = Url::parse("https://lapi.transitchicago.com/api/1.0/ttarrivals.aspx")
-                    .expect("constant URL");
-                url.query_pairs_mut()
-                    .append_pair(
-                        "key",
-                        state.settings.rail_key.as_deref().unwrap_or_default(),
-                    )
-                    .append_pair("mapid", &ids[0])
-                    .append_pair("outputType", "JSON");
-                match transport::json(&state.client, url, 2_000_000).await {
-                    Ok(root) => parse_rail(&root, &ids[0], now)
-                        .map(|snapshot| HashMap::from([(ids[0].clone(), snapshot)])),
-                    Err(error) => Err(error),
-                }
-            };
-            match response {
-                Ok(snapshots) => {
-                    let mut cache = state.cache.write().await;
-                    for place in batch {
-                        if let Some(snapshot) = snapshots.get(&place.source_id) {
-                            cache.transit.insert(place.id.clone(), snapshot.clone());
-                        }
-                    }
-                }
-                Err(error) => {
-                    failure = Some(error);
-                    break;
-                }
-            }
-        }
-        if let Some(error) = failure {
-            failures = failures.saturating_add(1);
-            state
-                .cache
-                .write()
-                .await
-                .failed
-                .insert(provider.into(), error.message);
-            let delay = error
-                .retry_after_s
-                .unwrap_or(0)
-                .max((30 * 2_u64.pow(failures.min(5))).min(900));
-            tokio::time::sleep(Duration::from_secs(delay)).await;
-        } else {
-            failures = 0;
-            state.cache.write().await.failed.remove(provider);
-        }
-    }
 }
 
 #[derive(Default)]

@@ -1,5 +1,7 @@
 # Mobility API and data launch review
 
+The integration details below describe the September 2026 review. The current CTA connector uses GTFS Realtime Trip Updates for bus and rail. See the [current backend documentation](../server/README.md#feed-verification-and-limits).
+
 Reviewed **2026-09-14** against the current working tree and the official sources linked below. **Release decision: not cleared for public launch yet.** Code corrections are implemented, but provider rights and account conditions remain unverified. This is an implementation and terms review, not provider approval or a legal opinion on disputed permissions.
 
 ## Scope and evidence

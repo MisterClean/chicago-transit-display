@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ChevronRight, LocateFixed, MapPin, Search } from 'lucide-react';
 import MobilityMap from './MobilityMap';
+import OperatorLabel from './OperatorLabel';
 import { distanceMeters, formatDistance } from '../lib/format';
 import { validOrigin } from '../lib/location';
 import type { useLocationDraft } from '../lib/useLocationDraft';
@@ -72,23 +73,23 @@ export default function LocationSettings({ config, catalog, providers, mode, dra
     <div className="setup-map"><MobilityMap mode={mode} catalogVersion={catalog.version} origin={draft.origin} places={[]} interactive onOriginChange={origin => draft.setOrigin(origin)} focusKey={draft.focusKey} theme={config.preferences.theme} /></div>
     <div className="location-alternatives"><button className="secondary-button" onClick={useLocation} disabled={locating}><LocateFixed size={17} />{locating ? 'Finding your location…' : 'Use my location'}</button><span>{draft.dirty ? 'Preview · not applied yet' : 'Your saved location'}</span></div>
     <div className="location-name"><label className="stacked-label">Location name<input value={draft.name} maxLength={80} onChange={event => draft.setName(event.target.value)} placeholder="Your neighborhood or corner" /></label>{draft.name !== draft.suggestedName && draft.suggestedName !== 'My neighborhood' && <button className="text-button" onClick={() => draft.setName(draft.suggestedName)}>Use nearby name: {draft.suggestedName}</button>}</div>
-    <fieldset className="location-stops"><legend>Stops for this location</legend><p className="field-hint">Choose what appears when you apply. Nearby vehicle searches always follow your pin.</p>
+    <fieldset className="location-stops"><legend>Stops for this location</legend><p className="field-hint">Moving the pin selects nearby stops and stations by default. Nearby vehicle searches always follow your pin.</p>
       {distantStops > 0 && <p className="location-distance-note">{distantStops} of your pinned stops {distantStops === 1 ? 'is' : 'are'} more than 2 km from this pin.</p>}
       <div className="location-stop-choices">
         <label><input type="radio" name="location-stops" checked={!draft.replaceStops} onChange={() => draft.setReplaceStops(false)} /><span>Keep my pinned stops<small>{config.selections.length} stops · update their distances</small></span></label>
-        <label><input type="radio" name="location-stops" checked={draft.replaceStops} disabled={!draft.suggestions.length} onChange={() => draft.setReplaceStops(true)} /><span>Replace with nearby stops<small>Review the suggestions below</small></span></label>
+        <label><input type="radio" name="location-stops" checked={draft.replaceStops} disabled={draft.noNearbyStops} onChange={() => draft.setReplaceStops(true)} /><span>Replace with nearby stops<small>Review the suggestions below</small></span></label>
       </div>
       <div className="location-preview" aria-label="Nearby stop preview">
         {draft.suggestions.map(place => {
           const provider = providers.find(item => item.id === place.provider_id);
           return <label className="location-preview-stop" key={place.id}>
             {draft.replaceStops ? <input type="checkbox" checked={draft.chosen.some(item => item.id === place.id)} onChange={() => draft.toggleStop(place.id)} aria-label={`Include ${place.name}${place.direction ? ` ${place.direction}` : ''}`} /> : <MapPin size={17} aria-hidden="true" />}
-            <span><strong>{place.name}</strong><small>{place.direction || (place.kind === 'shared_station' ? 'Divvy' : place.kind === 'metra_station' ? 'Metra' : 'CTA train')}{place.routes.length > 0 && ` · ${place.routes.join(', ')}`}{mode === 'live' && provider && provider.connection_state !== 'enabled' && ' · Live arrivals not connected'}</small></span><span className="place-distance">{formatDistance(place.distance)}</span>
+            <span><strong>{place.name}</strong><small><OperatorLabel provider={place.provider_id} />{place.direction && ` · ${place.direction}`}{place.routes.length > 0 && ` · ${place.routes.join(', ')}`}{mode === 'live' && provider && provider.connection_state !== 'enabled' && ' · Data unavailable'}</small></span><span className="place-distance">{formatDistance(place.distance)}</span>
           </label>;
         })}
         {!draft.suggestions.length && <p className="field-hint">{mode === 'demo' ? 'No sample stops near this pin. Live mode has the full Chicago catalog.' : catalog.version ? 'No stops found nearby. You can keep your pinned stops and search a wider area in Connections.' : 'Waiting for the live stop catalog. You can still apply your pin and keep your stops.'}</p>}
       </div>
-      {draft.replaceStops && draft.chosen.length === 0 && <p className="field-hint" role="status">Choose at least one stop or keep your current pins.</p>}
+      {draft.replaceStops && draft.suggestions.length > 0 && draft.chosen.length === 0 && <p className="field-hint" role="status">Choose at least one stop or keep your current pins.</p>}
     </fieldset>
     <details className="location-details"><summary>Enter coordinates</summary><div className="coordinate-fields">
       <label htmlFor="latitude">Latitude<input id="latitude" type="number" min="41.6" max="42.1" step="0.000001" value={draft.latitude} onChange={event => draft.setCoordinate('latitude', event.target.value)} onBlur={() => { if (draft.valid) draft.recenter(); }} /></label>

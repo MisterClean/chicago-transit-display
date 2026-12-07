@@ -6,8 +6,7 @@ Source code licensing does not grant rights to upstream data or map services. Op
 
 | Integration | Primary references | Implementation notes |
 | --- | --- | --- |
-| CTA Bus | [Developer page](https://www.transitchicago.com/developers/bustracker/), [terms](https://www.transitchicago.com/developers/terms/) | Native v3 prediction adapter; credentialed behavior still needs operator verification |
-| CTA Train | [Reference](https://www.transitchicago.com/developers/ttdocs/), [overview](https://www.transitchicago.com/developers/traintracker/) | Retain scheduled, approaching and delayed flags; use conservative quotas |
+| CTA bus and rail | [GTFS Realtime feeds](https://transitdata.transitchicago.com/), [terms](https://www.transitchicago.com/developers/terms/) | Shared Trip Updates connector for live arrivals and departures |
 | CTA places | [Chicago Data Portal](https://data.cityofchicago.org/), [CTA GTFS](https://www.transitchicago.com/developers/gtfs/) | Catalog provenance and refresh command in server/README.md |
 | Divvy | [System data](https://divvybikes.com/system-data), [GBFS discovery](https://gbfs.divvybikes.com/gbfs/2.3/gbfs.json), [published license](https://divvybikes.com/data-license-agreement) | Live child feeds inspected during implementation; explicit enablement; review applicable live-feed terms |
 | GBFS | [Specification](https://gbfs.org/documentation/reference/) | Source timestamps, rentability and vehicle types determine eligibility |

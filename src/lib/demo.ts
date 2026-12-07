@@ -26,8 +26,8 @@ export const defaultConfig: BoardConfig = {
   preferences: { theme: 'dark', time_format: '12h', show_map: true, show_alerts: true, text_scale: 1, orientation: 'auto' },
 };
 const providers: Provider[] = [
-  { id: 'cta_bus', name: 'CTA Bus', connection_state: 'enabled', message: 'Illustrative demo data', attribution: 'CTA Bus Tracker', terms_url: 'https://www.transitchicago.com/developers/terms/' },
-  { id: 'cta_rail', name: 'CTA Train', connection_state: 'enabled', message: 'Illustrative demo data', attribution: 'CTA Train Tracker', terms_url: 'https://www.transitchicago.com/developers/terms/' },
+  { id: 'cta_bus', name: 'CTA Bus', connection_state: 'enabled', message: 'Illustrative demo data', attribution: 'Chicago Transit Authority', terms_url: 'https://www.transitchicago.com/developers/terms/' },
+  { id: 'cta_rail', name: 'CTA Train', connection_state: 'enabled', message: 'Illustrative demo data', attribution: 'Chicago Transit Authority', terms_url: 'https://www.transitchicago.com/developers/terms/' },
   { id: 'metra', name: 'Metra', connection_state: 'pending', message: 'Sample schedules in demo only. Live integration pending.', attribution: 'Not affiliated with Metra', terms_url: 'https://metra.com/developers' },
   { id: 'divvy', name: 'Divvy', connection_state: 'enabled', message: 'Illustrative demo data', attribution: 'Divvy / Lyft', terms_url: 'https://divvybikes.com/data-license-agreement' },
 ];

@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test';
+import { createDemoBoard, defaultConfig, demoCatalog } from '../../src/lib/demo';
+import type { BoardQuery } from '../../src/lib/types';
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
@@ -74,7 +76,7 @@ test('draft survives tabs, blocks accidental dismissal, and applies location wit
   await page.getByLabel('Latitude', { exact: true }).fill('41.89');
   await page.getByLabel('Longitude', { exact: true }).fill('-87.635');
   await page.getByLabel('Location name', { exact: true }).fill('Test corner');
-  await page.getByRole('radio', { name: /Replace with nearby stops/ }).check();
+  await expect(page.getByRole('radio', { name: /Replace with nearby stops/ })).toBeChecked();
   const included = page.getByRole('checkbox', { name: /Include/ });
   expect(await included.count()).toBeGreaterThan(0);
   const chosenCount = await included.count();
@@ -96,6 +98,59 @@ test('draft survives tabs, blocks accidental dismissal, and applies location wit
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Test corner', exact: true })).toBeVisible();
+});
+
+test('a move selects nearby CTA, Metra, and Divvy stations and sends both vehicle rules to the new pin', async ({ page }) => {
+  const origin = { lat: 41.9397, lon: -87.6711 };
+  const kinds = ['bus_stop', 'rail_station', 'metra_station', 'shared_station'] as const;
+  const nearby = kinds.map((kind, index) => ({
+    ...demoCatalog.places.find(place => place.kind === kind)!,
+    id: `nearby:${kind}`, name: `Nearby ${kind}`, lat: origin.lat + (index + 1) / 10000, lon: origin.lon,
+  }));
+  const vehicleRules = [...defaultConfig.vehicle_rules, { id: 'nearby-scooters', provider_id: 'divvy', type: 'scooter', radius_m: 400, limit: 2 }] as const;
+  await page.addInitScript(config => {
+    localStorage.setItem('near-next:mode', 'live');
+    localStorage.setItem('near-next:board:v1', JSON.stringify(config));
+  }, { ...defaultConfig, vehicle_rules: vehicleRules });
+  let lastQuery: BoardQuery | undefined;
+  const snapshot = { ...createDemoBoard(defaultConfig), cards: [] };
+  await page.route('**/api/v1/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/board/query')) lastQuery = route.request().postDataJSON();
+    const data = path.endsWith('/capabilities')
+      ? { schema_version: 1, catalog_version: demoCatalog.version, providers: snapshot.providers, geocoding: false, limits: { max_cards: 12, max_radius_m: 2000 } }
+      : path.endsWith('/catalog') ? { ...demoCatalog, places: [...demoCatalog.places, ...nearby] } : snapshot;
+    return route.fulfill({ json: data });
+  });
+  await page.goto('/');
+  await expect.poll(() => lastQuery?.origin).toEqual(defaultConfig.origin);
+  await page.getByRole('button', { name: 'Customize', exact: true }).click();
+  await page.getByRole('tab', { name: 'Location', exact: true }).click();
+  await page.getByText('Enter coordinates', { exact: true }).click();
+  await page.getByLabel('Latitude', { exact: true }).fill(String(origin.lat));
+  await page.getByLabel('Longitude', { exact: true }).fill(String(origin.lon));
+  await expect(page.getByRole('radio', { name: /Replace with nearby stops/ })).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: /Include Nearby/ })).toHaveCount(4);
+  await page.getByRole('button', { name: 'Apply location', exact: true }).click();
+  await expect.poll(() => lastQuery?.selections.map(selection => selection.place_id)).toEqual(nearby.map(place => place.id));
+  expect(lastQuery?.origin).toEqual(origin);
+  expect(lastQuery?.vehicle_rules).toEqual(vehicleRules);
+});
+
+test('the keep option preserves pins and applies the new location', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Customize', exact: true }).click();
+  await page.getByRole('tab', { name: 'Location', exact: true }).click();
+  await page.getByText('Enter coordinates', { exact: true }).click();
+  await page.getByLabel('Latitude', { exact: true }).fill('41.895');
+  await expect(page.getByRole('radio', { name: /Replace with nearby stops/ })).toBeChecked();
+  await page.getByRole('radio', { name: /Keep my pinned stops/ }).check();
+  await page.getByLabel('Longitude', { exact: true }).fill('-87.64');
+  await expect(page.getByRole('radio', { name: /Keep my pinned stops/ })).toBeChecked();
+  await page.getByRole('button', { name: 'Apply location', exact: true }).click();
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('near-next:board:v1')!));
+  expect(saved.origin).toEqual({ lat: 41.895, lon: -87.64 });
+  expect(saved.selections).toEqual(defaultConfig.selections);
 });
 
 test('discard restores the saved pin and invalid coordinates cannot be applied', async ({ page }) => {

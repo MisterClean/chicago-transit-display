@@ -54,7 +54,7 @@ export default function SetupPanel({ config, setConfig, catalog, providers, mode
     if (!location.canApply) return;
     setConfig(current => location.apply(current));
     location.discard();
-    announce('Location applied. Your map, distances, and nearby searches now use this pin.');
+    announce(location.replaceStops ? 'Location applied. Nearby stops and stations are on your board.' : 'Location applied.');
     requestAnimationFrame(() => doneRef.current?.focus());
   }
   function discardLocation() {

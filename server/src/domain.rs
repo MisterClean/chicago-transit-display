@@ -98,6 +98,12 @@ pub struct TransitEvent {
     pub freshness: Freshness,
 }
 
+pub struct CtaSnapshot {
+    pub freshness: Freshness,
+    pub rail_mapped: bool,
+    pub stops: std::collections::HashMap<String, Vec<TransitEvent>>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Vehicle {
     pub id: String,
