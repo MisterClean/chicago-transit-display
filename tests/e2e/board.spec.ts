@@ -74,17 +74,21 @@ test('retained live snapshots expire locally even when the next server poll is f
   await expect(page.locator('.map-transit')).toHaveCount(2);
   await page.getByRole('button', { name: /^Live Brown Line train/ }).click();
   await expect(page.getByRole('region', { name: 'Brown Line train details' })).toContainText('Position reported');
-  await expect(page.locator('.availability-counts strong')).toHaveText(['7', '12']);
+  await expect(page.locator('.availability-counts strong')).toHaveText(['7', '12', '—', '9']);
   await page.clock.fastForward(91_000);
   await expect(page.locator('.map-transit, .map-selected-detail, .map-vehicle, .position-key')).toHaveCount(0);
   await expect(page.locator('.map-stop-label')).toHaveCount(4);
   await page.clock.fastForward(30_000);
   await expect(page.locator('.vehicle-row')).toHaveCount(0);
-  await expect(page.locator('.availability-counts strong')).toHaveText(['7', '12']);
+  await expect(page.locator('.availability-counts strong')).toHaveText(['7', '12', '—', '9']);
   await page.clock.fastForward(60_000);
   await expect(page.locator('.arrival-time')).toHaveCount(0);
-  await expect(page.locator('.availability-counts')).toHaveCount(0);
-  await expect(page.getByText('Waiting for fresh data')).toHaveCount(6);
+  await expect(page.locator('.availability-counts strong')).toHaveText(['7', '12', '—', '9']);
+  await expect(page.locator('.divvy-station .last-known')).toHaveText('Last known · 3 min ago');
+  await expect(page.getByText('Waiting for fresh data')).toHaveCount(5);
+  await page.locator('.stop-shared_station').click();
+  await expect(page.locator('.map-selected-detail .availability-counts strong')).toHaveText(['7', '12', '—', '9']);
+  await expect(page.locator('.map-selected-detail .last-known')).toHaveText('Last known · 3 min ago');
 });
 
 for (const viewport of [{ width: 1920, height: 1080 }, { width: 1080, height: 1920 }, { width: 3840, height: 2160 }]) {

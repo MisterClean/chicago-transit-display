@@ -18,9 +18,9 @@ Switch views with the buttons along the bottom. All three use the same pinned st
 - [**Panels**](docs/panels.png) groups directions under a color-coded sign for each stop.
 - [**Timeline**](docs/timeline.png) plots arrivals on a shared time scale. The first dot marks the next departure. The window expands when all departures are more than 30 minutes away.
 
-Select **Map** to show the neighborhood alongside any view. Square signs mark bus stops, train stations and Divvy docks. Select a sign for departures or dock availability. Stripes under a CTA station name show which lines serve it.
+Select **Map** to show the neighborhood alongside any view. Square signs mark bus stops, train stations and Divvy docks. Select a sign for departures or dock availability. Colored stripes on a multi-line train station icon show its selected lines.
 
-Round markers show recent CTA bus and train positions on selected routes. Tap one to check its distance and when CTA reported it. The map gives nearby vehicles priority and removes positions after 90 seconds. Zoom in to separate crowded markers. Each CTA layer button toggles its routes and live vehicles together. Undocked Divvy e-bikes and scooters have their own bike and scooter icons with codes matching the board.
+Round markers show recent CTA bus and train positions on selected routes. Tap one to check its distance and when CTA reported it. The map gives nearby vehicles priority and removes positions after 90 seconds. Zoom in to separate crowded markers. Each CTA layer button toggles its routes and live vehicles together. Mint bicycle icons and orange scooter icons show undocked Divvy rides. Tap one for its distance and direction from the board.
 
 1. **Place the screen.** Open **Customize → Location**. Set the pin at the entrance people will leave from, use your device location, or enter coordinates. Review the suggested nearby stops or choose **Keep my pinned stops**, then select **Apply location**.
 2. **Choose what appears.** Under **Connections → Find nearby**, search by stop, station, or route. Use **Pinned & order** to rearrange cards, filter by route or destination, and choose one to five departures per direction. A board holds up to 12 cards.
@@ -44,7 +44,7 @@ The production site can reopen its previously cached interface offline. Live res
 
 On hosts with Divvy enabled, open **Customize → Connections → Divvy**. Pin a station to see its name, distance, available rentals, and free docks. Add an **E-bike search** or **Scooter search** for undocked rides. Each search follows the board pin and has its own radius and result limit. New boards on these hosts include both searches. Older boards keep their existing pins and searches.
 
-The first pinned station and up to two searches stay visible while transit pages rotate. Additional stations and searches appear in the regular rotation. **B1** and **S1** identify the nearest returned e-bike and scooter. Match the codes to the map or follow the compass bearings from the board pin. Distances are straight-line estimates. Street names refer to nearby catalog landmarks and can be a block away. Ride codes can change after a refresh. Stale dock counts carry a warning and individual rides disappear as soon as their availability goes stale.
+The first pinned station and up to two searches stay visible while transit pages rotate. Additional stations and searches appear in the regular rotation. The info pane lists undocked rides by distance, with a compass arrow pointing from the board to each ride. Distances are straight-line estimates. With the map off, street names refer to nearby catalog landmarks and can be a block away. Both the dock card and the map details show the latest counts for pedal bikes, e-bikes, scooters and free docks. A dash means no count was reported. Older readings show **Last known** with the age of the report. Individual rides disappear as soon as their availability goes stale.
 
 ## Run locally
 

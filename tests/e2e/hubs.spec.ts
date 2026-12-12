@@ -97,8 +97,10 @@ for (const hub of cases) {
         await expect(page.locator('.no-estimate')).toHaveCount(0);
         await expect(page.locator('.route-pill').filter({ hasText: 'Purple' })).toHaveCount(2);
       } else await expect(page.locator('.no-estimate')).toContainText('Purple');
-      await expect(page.locator('.divvy-scooter .ride-code')).toHaveText(['S1', 'S2', 'S3']);
-      await expect(page.locator('.divvy-electric .ride-code')).toHaveText(['B1', 'B2', 'B3']);
+      await expect(page.locator('.vehicle-row .ride-distance')).toHaveCount(6);
+      await expect(page.locator('.vehicle-row .bearing')).toHaveCount(6);
+      await expect(page.locator('.map-leaders, .ride-code')).toHaveCount(0);
+      await expect(page.locator('.divvy-shelf')).not.toContainText(/\b[BS]\d+\b/);
     }
     for (const [width, height] of [[1388, 819], [1280, 720], [960, 704], [1920, 1080], [1080, 1920], [3840, 2160]]) {
       await page.setViewportSize({ width, height });
@@ -107,7 +109,7 @@ for (const hub of cases) {
         await expect(markers).toHaveCount(config.selections.length + 6);
         await expect(page.locator('.map-transit.is-bus')).toHaveCount(1);
         await expect(page.locator('.map-transit.is-train')).toHaveCount(1);
-        const overlap = () => page.locator('.map-marker, .position-key, .map-navigation, .map-layer-controls, .map-key').evaluateAll(items => {
+        const overlap = () => page.locator('.map-marker, .map-origin, .position-key, .map-navigation, .map-layer-controls, .map-key').evaluateAll(items => {
           const rects = items.map(el => el.getBoundingClientRect());
           return rects.some((a, i) => rects.slice(i + 1).some(b =>
             a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top));
@@ -128,7 +130,10 @@ for (const hub of cases) {
             .filter(el => el.scrollHeight > el.clientHeight + 2 || el.scrollWidth > el.clientWidth + 2)
             .map(el => [el.className, el.scrollHeight - el.clientHeight, el.scrollWidth - el.clientWidth]));
           expect.soft(overflow, `${width} ${view} #${index}`).toEqual([]);
-          if (live && (width === 1388 || overflow.length)) await page.screenshot({path: `test-results/${hub.name}-${width}-${view}-${index}.png`});
+          const densePreview = rush && view === 'Panels' && index === 0 && (width === 960 || width === 1388);
+          if (densePreview || (live && (width === 1388 || overflow.length))) {
+            await page.screenshot({ path: `test-results/${hub.name}-${width}-${view}-${index}.png` });
+          }
           if (index + 1 < pages) await page.getByRole('button', {name: 'Next board page'}).click();
         }
         if (!live) {

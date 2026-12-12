@@ -9,7 +9,7 @@ export function StopSymbol({ kind }: { kind: PlaceKind }) {
     {kind === 'bus_stop' ? <>
       <rect x="4" y="2" width="16" height="13" rx="2.5" fill="currentColor" stroke="none" />
       <path d="M12 15v7M9 22h6" />
-      <g stroke="var(--line)" strokeWidth="1.6"><rect x="7.5" y="5" width="9" height="6" rx="1.4" />
+      <g stroke="var(--sign-face, var(--line))" strokeWidth="1.6"><rect x="7.5" y="5" width="9" height="6" rx="1.4" />
         <path d="M8.5 11v1.2M15.5 11v1.2M8 8.5h8" /></g>
     </> : kind === 'shared_station' ? <>
       <path d="M3 21h18M4 21v-3m16 0v3" />

@@ -2,7 +2,7 @@ import { compass, distanceMeters } from './geo';
 import { availableVehicles } from './presentation';
 import type { BoardCard, Place, Vehicle } from './types';
 
-export type Ride = Vehicle & { code: string };
+export type Ride = Vehicle;
 
 // The feed has no street address. Only name an intersection if a nearby
 // catalog entry gives us one. Never send a vehicle coordinate to a geocoder.
@@ -32,13 +32,11 @@ function nearbyLandmark(vehicle: Vehicle, places: Place[]) {
 
 export function nearbyRides(cards: BoardCard[], now: number, online: boolean, places: Place[]) {
   const rides = new Map<string, Ride>();
-  const counts = { electric: 0, scooter: 0, classic: 0 };
   for (const card of cards) {
     for (const vehicle of availableVehicles(card, now, online)) {
       if (rides.has(vehicle.id)) continue;
-      const prefix = vehicle.type === 'scooter' ? 'S' : vehicle.type === 'electric' ? 'B' : 'P';
       rides.set(vehicle.id, {
-        ...vehicle, code: prefix + ++counts[vehicle.type],
+        ...vehicle,
         location_label: vehicle.location_label || nearbyLandmark(vehicle, places),
       });
     }

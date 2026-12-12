@@ -46,7 +46,7 @@ test('map renderer loads its bundled worker and keeps text alternatives availabl
   await expect(train).toBeVisible();
   await expect(page.locator('.stop-bus_stop')).toBeVisible();
   await page.locator('.map-vehicle.is-scooter').first().click();
-  await expect(page.getByRole('region', { name: /Divvy scooter details/ })).toContainText('from board');
+  await expect(page.getByRole('region', { name: /Divvy scooter details/ })).toContainText(/(ft|mi) NE from board/);
   expect(failures).toEqual([]);
 });
 
@@ -65,7 +65,9 @@ test('half-screen map preserves all places during pagination, displays both dire
   await page.goto('/');
   await expect(page.locator('.map-state')).toHaveCount(0, { timeout: 15_000 });
   const mart = page.getByRole('button', { name: 'Merchandise Mart. Show stop details', exact: true });
-  await expect(mart).toContainText('Brown');
+  await expect(mart).toHaveAttribute('title', /Brown/);
+  expect(await page.locator('.map-marker').evaluateAll(items =>
+    items.every(item => item.querySelector('svg') && item.textContent === ''))).toBe(true);
   const divvy = page.getByRole('button', { name: 'Orleans St & Merchandise Mart Plaza. Show stop details', exact: true });
   await divvy.click();
   const stationDetails = page.getByRole('region', { name: 'Orleans St & Merchandise Mart Plaza details' });

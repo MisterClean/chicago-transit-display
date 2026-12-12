@@ -31,7 +31,7 @@ test('a new display uses backend availability and keeps unconnected transit prov
   });
   await page.goto('/');
   await expect(page.getByLabel('Data mode')).toHaveValue('live');
-  await expect(page.locator('.availability-counts strong')).toHaveText(['2', '4']);
+  await expect(page.locator('.availability-counts strong')).toHaveText(['2', '4', '—', '19']);
   await expect(page.getByText('Provider not connected', { exact: true })).toHaveCount(3);
   await expect(page.locator('.vehicle-row')).toHaveCount(6);
   await expect(page.locator('.arrival-time')).toHaveCount(0);
@@ -39,7 +39,7 @@ test('a new display uses backend availability and keeps unconnected transit prov
   expect(boardRequests).toBeGreaterThan(0);
   await page.reload();
   await expect(page.getByLabel('Data mode')).toHaveValue('live');
-  await expect(page.locator('.availability-counts strong')).toHaveText(['2', '4']);
+  await expect(page.locator('.availability-counts strong')).toHaveText(['2', '4', '—', '19']);
 });
 
 test('first launch without a backend shows the connection failure and no sample data', async ({ page }) => {

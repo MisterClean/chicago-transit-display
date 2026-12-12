@@ -6,9 +6,9 @@ const now = Date.parse('2026-12-12T16:00:00Z');
 const [, , , , bikes, scooters] = createDemoBoard(defaultConfig, new Date(now)).cards;
 
 describe('Divvy wayfinding', () => {
-  it('uses the same codes for overlapping searches and drops stale observations', () => {
+  it('deduplicates rides from overlapping searches and drops stale observations', () => {
     const rides = nearbyRides([bikes, scooters, bikes], now, true, []);
-    expect([...rides.values()].map(ride => ride.code)).toEqual(['B1', 'B2', 'B3', 'S1', 'S2', 'S3']);
+    expect([...rides.keys()]).toEqual([...bikes.vehicles, ...scooters.vehicles].map(ride => ride.id));
     expect(nearbyRides([bikes, scooters], now + 91_000, true, []).size).toBe(0);
     expect(nearbyRides([bikes, scooters], now, false, []).size).toBe(0);
   });

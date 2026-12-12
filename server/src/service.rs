@@ -404,16 +404,20 @@ impl AppState {
                         false,
                         view.failed.contains_key(&ProviderId::Divvy),
                     );
-                    if card.state != CardState::Unavailable {
-                        let mut a = st.availability.clone();
-                        if p.direction.as_deref() == Some("Virtual station") {
-                            a.docks = None;
-                        }
-                        if a.rental_state != "available" {
-                            card.message = Some("Rentals are unavailable or unconfirmed.".into());
-                        }
-                        card.availability = Some(a);
+                    // A station's last inventory is useful even after its live
+                    // status expires. Preserve the original age and card state.
+                    let mut counts = st.availability.clone();
+                    if p.direction.as_deref() == Some("Virtual station") {
+                        counts.docks = None;
                     }
+                    if card.state != CardState::Ready {
+                        card.message = Some(
+                            "Last known station counts. Current availability unconfirmed.".into(),
+                        );
+                    } else if counts.rental_state != "available" {
+                        card.message = Some("Rentals are unavailable or unconfirmed.".into());
+                    }
+                    card.availability = Some(counts);
                 } else {
                     waiting(&mut card, view);
                 }
@@ -719,8 +723,23 @@ async fn divvy_loop(state: AppState) {
                             .map_err(|_| FeedError::invalid())?;
                     }
                     "station_status" => {
-                        let stations = parse_station_status(body, &types, now)?;
-                        state.cache.write().await.stations = Arc::new(stations);
+                        let mut stations = parse_station_status(body, &types, now)?;
+                        let mut cache = state.cache.write().await;
+                        // A partial or delayed report shouldn't erase a more
+                        // recent reading. Keep just one per listed station.
+                        for (id, previous) in cache.stations.iter() {
+                            if stations.get(id).is_none_or(|next| {
+                                next.freshness.source_observed_at
+                                    < previous.freshness.source_observed_at
+                            }) && cache
+                                .catalog
+                                .get(&format!("divvy:shared_station:{id}"))
+                                .is_some()
+                            {
+                                stations.insert(id.clone(), previous.clone());
+                            }
+                        }
+                        cache.stations = Arc::new(stations);
                     }
                     "free_bike_status" => {
                         let vehicles = parse_vehicles(body, &types, now)?;
@@ -757,5 +776,59 @@ async fn divvy_loop(state: AppState) {
             }
         };
         tokio::time::sleep(Duration::from_secs(delay)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn expired_station_inventory_keeps_its_counts_and_original_timestamp() {
+        let state = AppState::new(Settings {
+            divvy_enabled: true,
+            ..Settings::default()
+        })
+        .unwrap();
+        let stations = parse_stations(&json!({"data":{"stations":[{
+            "station_id":"dock", "name":"Test dock", "lat":41.94, "lon":-87.65
+        }]}}))
+        .unwrap();
+        state
+            .publish(CatalogChange::Stations(stations))
+            .await
+            .unwrap();
+        let observed = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let station = StationSnapshot {
+            availability: Availability {
+                classic: Some(0),
+                electric: Some(3),
+                scooters: None,
+                docks: Some(7),
+                rental_state: "available".into(),
+            },
+            freshness: Freshness::new(observed, Some(observed), 90, 180),
+        };
+        state.cache.write().await.stations = Arc::new(HashMap::from([("dock".into(), station)]));
+        let query = serde_json::from_value(json!({
+            "selections":[{"id":"pin","place_id":"divvy:shared_station:dock","limit":2}],
+            "vehicle_rules":[]
+        }))
+        .unwrap();
+        let board = state
+            .board(query, observed + ChronoDuration::minutes(8))
+            .await
+            .unwrap();
+        let card = &board.cards[0];
+        assert_eq!(card.state, CardState::Unavailable);
+        assert_eq!(
+            card.freshness.as_ref().unwrap().source_observed_at,
+            Some(observed)
+        );
+        let counts = card.availability.as_ref().unwrap();
+        assert_eq!(counts.classic, Some(0));
+        assert_eq!(counts.electric, Some(3));
+        assert_eq!(counts.scooters, None);
+        assert_eq!(counts.docks, Some(7));
     }
 }

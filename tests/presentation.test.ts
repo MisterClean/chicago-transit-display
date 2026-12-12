@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { availableVehicles, cardState, departureGroups } from '../src/lib/presentation';
 import { createDemoBoard, defaultConfig } from '../src/lib/demo';
-import { placeMapLabels } from '../src/lib/map-layout';
+import { placeMapMarkers } from '../src/lib/map-layout';
 const now = Date.parse('2026-09-14T17:00:00Z');
 
 describe('map and list data presentation', () => {
@@ -27,17 +27,21 @@ describe('map and list data presentation', () => {
     expect(availableVehicles({ ...card, state: 'unavailable' }, now, true)).toEqual([]);
     expect(cardState(card, now + 121_000, true)).toBe('unavailable');
   });
-  it('places dense labels without covering other labels or bike pins', () => {
-    const obstacles = [{ x: 350, y: 260, radius: 20 }];
-    const points = [0, 1, 2, 3].map(i => ({ id: String(i), x: 400 + i * 4, y: 300 + i * 4, width: 220, height: 130 }));
-    const labels = placeMapLabels(points, 900, 800, obstacles);
-    expect(labels.every(p => !p.compact)).toBe(true);
-    for (const [i, p] of labels.entries()) {
-      expect(p.left).toBeGreaterThanOrEqual(0);
-      expect(p.left + p.width).toBeLessThanOrEqual(900);
-      expect(p.top + p.height).toBeLessThanOrEqual(800);
-      for (const q of labels.slice(i + 1)) expect(p.left < q.left + q.width && p.left + p.width > q.left && p.top < q.top + q.height && p.top + p.height > q.top).toBe(false);
-      for (const q of obstacles) expect(p.left < q.x + q.radius && p.left + p.width > q.x - q.radius && p.top < q.y + q.radius && p.top + p.height > q.y - q.radius).toBe(false);
+  it('centers isolated icons on the actual position', () => {
+    const point = { id: 'bike', x: 280, y: 160, size: 32 };
+    expect(placeMapMarkers([point], 520, 380)).toEqual([{ ...point, left: 264, top: 144 }]);
+  });
+
+  it('fits coincident icons next to each other around the board entrance', () => {
+    const entrance = { left: 188, right: 212, top: 138, bottom: 163 };
+    const points = Array.from({ length: 8 }, (_, i) => ({ id: String(i), x: 200, y: 160, size: 30 }));
+    const markers = placeMapMarkers(points, 400, 340, [entrance]);
+    expect(markers).toHaveLength(8);
+    for (const [i, marker] of markers.entries()) {
+      expect(Math.hypot(marker.left + 15 - 200, marker.top + 15 - 160)).toBeLessThan(2 * marker.size);
+      for (const other of markers.slice(i + 1)) {
+        expect(Math.max(Math.abs(marker.left - other.left), Math.abs(marker.top - other.top))).toBeGreaterThanOrEqual(33);
+      }
     }
   });
 });
