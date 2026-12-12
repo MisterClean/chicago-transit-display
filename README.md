@@ -1,149 +1,182 @@
 # Chicago transit display
 
-A browser-based departure board for a Chicago lobby, kitchen, or spare screen. Pin the stops you actually use and see them together in Chicago time. The River North board, for example, shows Brown Line trains at Merchandise Mart, the 65 bus at Grand & Franklin, and Metra departures from Union Station. No account is required.
+A self-hosted departure board for CTA buses, ‘L’ trains, and Metra. Pin the stops you use and put the board on a tablet or lobby TV. See what’s coming next and how long you’ll wait if you miss it.
 
-[Use a display](#use-a-display) · [Run locally](#run-locally) · [How updates work](#how-updates-work) · [Develop and test](#develop-and-test) · [Host on Railway](#host-on-railway)
+[Quick start](#quick-start) · [Set up a screen](#set-up-a-screen) · [Read the board](#read-the-board) · [Live data and maps](#live-data-and-maps) · [How it works](#how-it-works) · [Development](#development) · [Hosting](#hosting)
 
-![River North departure board with Brown and Blue Line trains, route 65 buses, and scheduled BNSF departures to Aurora.](docs/board.png)
+![River North in Timeline view. Brown and Blue Line trains, the 65 bus, and a scheduled BNSF train share a time axis.](docs/timeline.png)
 
-*Demo board with the map switched off. The times in this preview are illustrative.*
+*River North in Timeline view. The next two Kimball trains are 3 and 11 minutes away. The gap between the dots shows the extra wait if you miss the first one. All screenshots use Demo data.*
 
-## Use a display
+## Quick start
 
-Open the board URL supplied by your host, or follow the local setup below. A new display opens in **Live** mode. Select **Demo** at the bottom of the screen to try the controls with sample arrivals.
-
-Switch views with the buttons along the bottom. All three use the same pinned stops. The selected view is saved with the display settings.
-
-- [**Board**](docs/board.png) lines up the next and following departures by destination. The next time is highlighted.
-- [**Panels**](docs/panels.png) groups directions under a color-coded sign for each stop.
-- [**Timeline**](docs/timeline.png) plots arrivals on a shared time scale. The first dot marks the next departure. The window expands when all departures are more than 30 minutes away.
-
-Select **Map** to show the neighborhood alongside any view. Square signs mark bus stops, train stations and Divvy docks. Select a sign for departures or dock availability. Colored stripes on a multi-line train station icon show its selected lines.
-
-Round markers show recent CTA bus and train positions on selected routes. Tap one to check its distance and when CTA reported it. The map gives nearby vehicles priority and removes positions after 90 seconds. Zoom in to separate crowded markers. Each CTA layer button toggles its routes and live vehicles together. Mint bicycle icons and orange scooter icons show undocked Divvy rides. Tap one for its distance and direction from the board.
-
-1. **Place the screen.** Open **Customize → Location**. Set the pin at the entrance people will leave from, use your device location, or enter coordinates. Review the suggested nearby stops or choose **Keep my pinned stops**, then select **Apply location**.
-2. **Choose what appears.** Under **Connections → Find nearby**, search by stop, station, or route. Use **Pinned & order** to rearrange cards, filter by route or destination, and choose one to five departures per direction. A board holds up to 12 cards.
-3. **Make it readable.** Under **Display**, choose a theme, text size, clock format, distance units, orientation, and whether to show the map. Distances default to feet and miles. Choose **Metric** for meters and kilometers. Close settings and select the fullscreen icon for **Display mode**. The controls hide after a few seconds. Tap, move the pointer or press a key to bring them back. Extra pages rotate every 25 seconds unless reduced motion is enabled. For a wall-mounted screen, check the device's sleep settings as well.
-4. **Move it to another screen.** Settings save in this browser. In **Save & share**, choose **Copy display link** to open an independent copy on another device. The link contains the pin coordinates and selected stops. A JSON export also includes your local display label and can restore the board after browser storage is cleared.
-
-### Read the times
-
-| What you see | What it means |
-| --- | --- |
-| **Live predictions** | CTA supplied a bus or train prediction for that stop. The countdown advances on the screen between updates. An empty live card means CTA has no matching prediction to show. Service may still be running. |
-| **Scheduled** | The time comes from the published timetable. Metra uses scheduled times. CTA uses them when the host has left realtime unconfigured. Scheduled times do not account for delays or cancellations. |
-| **Stale data** or **Unavailable** | Check the age of the observation. CTA predictions are marked stale by 90 seconds and disappear at 180 seconds. A feed error can mark them stale sooner. |
-| **Demo data** | Sample times let you preview a layout. Switch back to **Live** before using it for a trip. |
-
-If an expected source is missing, open **Customize → Connections → Provider connections** to see its status and timetable coverage. An interruption to a configured CTA live feed never switches its cards to scheduled departures.
-
-The production site can reopen its previously cached interface offline. Live responses and map tiles stay outside the offline cache. If bike sharing is enabled, station cards distinguish an observed zero from a missing count, and nearby searches show eligible e-bikes or scooters while their positions are fresh.
-
-### Find a Divvy ride
-
-On hosts with Divvy enabled, open **Customize → Connections → Divvy**. Pin a station to see its name, distance, available rentals, and free docks. Add an **E-bike search** or **Scooter search** for undocked rides. Each search follows the board pin and has its own radius and result limit. New boards on these hosts include both searches. Older boards keep their existing pins and searches.
-
-The first pinned station and up to two searches stay visible while transit pages rotate. Additional stations and searches appear in the regular rotation. The info pane lists undocked rides by distance, with a compass arrow pointing from the board to each ride. Distances are straight-line estimates. With the map off, street names refer to nearby catalog landmarks and can be a block away. Both the dock card and the map details show the latest counts for pedal bikes, e-bikes, scooters and free docks. A dash means no count was reported. Older readings show **Last known** with the age of the report. Individual rides disappear as soon as their availability goes stale.
-
-## Run locally
-
-Run these commands from the repository root. **Docker is the shortest path to a working board with real timetables.** For frontend or backend changes, use the development servers below.
-
-### Run the complete site with Docker
+**Docker runs the full site without API keys.** On first start, the server downloads public CTA and Metra timetables. [Live CTA predictions and the map](#live-data-and-maps) are optional.
 
 ```sh
+git clone https://github.com/MisterClean/chicago-transit-display.git
+cd chicago-transit-display
 docker build -t chicago-display .
-docker run --rm -p 127.0.0.1:8080:8080 -v chicago-display-data:/data chicago-display
+docker run --rm -p 127.0.0.1:8080:8080 \
+  -v chicago-display-data:/data chicago-display
 ```
 
-Open [the local board on port 8080](http://127.0.0.1:8080). On first start, the server downloads public CTA and Metra timetables. Cards can show a loading message during import. A failed timetable check retries after 15 minutes. The named volume keeps the timetables across restarts. You can read scheduled departures without any API keys. The basemap and live CTA predictions have separate setup options below.
+Open [127.0.0.1:8080](http://127.0.0.1:8080) in a browser. A new board starts in **Live** mode with River North stops. You can search for stops while the timetables import. Once they’re ready, look for **Scheduled** beside each destination. The Docker volume keeps the timetables between runs.
 
-### Run the development servers
+**For a frontend-only preview**, run `npm ci` and `npm run dev` from the repository root with Node.js 22.12+. Open [127.0.0.1:5173](http://127.0.0.1:5173) and switch **Live** to **Demo** in the bottom bar. The initial connection warning is expected without the [Rust server](#development). Demo uses sample arrivals and a small River North stop list. Toggle **Map** off if you see **Map unavailable**.
 
-Use Node.js 24 (the version used in CI) and Rust 1.94 or newer. In one terminal, start the frontend.
+## Set up a screen
+
+Build a board for Belmont station and the 77 bus in **Live** mode. You can follow along without a map key or location permission.
+
+1. Open **Customize → Location → Enter coordinates**. Set latitude to `41.93975` and longitude to `-87.65338`.
+2. Under **Replace with nearby stops**, keep Belmont station and both directions of the 77. Uncheck the other suggestions and select **Apply location**.
+3. In **Connections → Pinned & order**, set Belmont’s **Route** to **Brown** and **Per direction** to **2**. Leave **Destination** blank for both Kimball and Loop trains, or enter a full destination name to keep just that direction.
+4. Select **Done**. With service in both directions, those three pins give you four rows. To add more, search by stop or route in **Connections → Find nearby**. Choose **Chicago region** in the **Within** menu for distant stations.
+
+For your own board, drop a pin at the entrance, choose **Use my location**, or enter coordinates. Distances are straight-line estimates from this point. **Keep my pinned stops** recalculates distances when you move the pin. A board holds up to 12 cards with one to five times per route and destination.
+
+### Choose a view
+
+The bottom bar switches views while keeping your pins. **Timeline** shows gaps on a shared 30-minute scale. It expands when every departure on the page is more than 30 minutes away.
+
+| Board | Panels |
+| --- | --- |
+| [![Board view with a row per destination and columns for Next and Then.](docs/board.png)](docs/board.png) | [![Panels view with four color-coded station signs and both directions grouped under each train station.](docs/panels.png)](docs/panels.png) |
+| Scan **Next** and **Then** for each destination. | Group every destination under its stop. |
+
+With a [basemap configured](#live-data-and-maps), select **Map** alongside any view. Tap a square stop sign for departures or a round CTA vehicle marker for its distance and report age. **Fit all stops** includes pins from every page.
+
+On hosts with **Divvy** enabled, use **Connections → Divvy** to pin a dock or search for nearby e-bikes and scooters. The first dock and up to two searches stay visible while transit pages rotate. A dash means the count is unknown. Zero means none were available. **Last known** marks an older report.
+
+### Put it on the wall
+
+Choose a theme, text size, and orientation under **Customize → Display**. Close settings and select the fullscreen icon for **Display mode**. Pages rotate every 25 seconds unless reduced motion is on. Tap to bring back the controls, select **Pause rotation** to hold a page, or press **Esc** to exit. Check the device’s sleep settings for unattended use.
+
+Settings save in this browser. To move a board, open **Customize → Save & share**.
+
+- **Copy display link** includes coordinates, stops, preferences, and data mode. It omits your label and opens an independent copy on any device that can reach the same host. Later edits don’t sync.
+- **Export settings** saves a JSON backup including your label. Importing replaces the current settings. Use this to move between local installations, since a `127.0.0.1` link always points to the device opening it.
+
+## Read the board
+
+All times use Chicago local time. In **Live** mode, each operator can use a different source. Check **Customize → Connections → Provider connections** for status and schedule dates.
+
+| On the screen | What it means |
+| --- | --- |
+| **Scheduled** | Metra always uses published times. CTA uses them when no realtime key is set. These times exclude live delays and cancellations. |
+| **3 min** | In Live mode, CTA supplied a prediction. The browser counts down between updates. |
+| **No live predictions** | CTA has no matching prediction. Service may still be running. A realtime outage never switches CTA cards to scheduled times. |
+| **No scheduled departures** | No timetable entry matches the stop and filters in the next three hours. Try clearing the destination filter. |
+| **Stale data** | A refresh failed or the reading is old. CTA predictions go stale by 90 seconds and expire at 180 seconds. Vehicle markers disappear at 90 seconds. |
+
+## Live data and maps
+
+All four integrations are optional. **Every `VITE_*` value is public.** Keep CTA and Geocodio keys on the server.
+
+| Feature | Configuration |
+| --- | --- |
+| [CTA GTFS Realtime](https://transitdata.transitchicago.com/) | One server key, `CTA_GTFS_RT_API_KEY`, covers bus and rail predictions and positions. Set `CTA_DAILY_BUDGET` to this service’s share of your allowance. |
+| Street map | Build with an origin-restricted public `VITE_PROTOMAPS_API_KEY` or a MapLibre style URL in `VITE_MAP_STYLE_URL`. For a custom style, set the server’s `MAP_ORIGINS` to the space-separated HTTPS origins for the style, tiles, sprites, and fonts. |
+| Divvy | Set `VITE_DIVVY_ENABLED=true` in the browser build and `DIVVY_ENABLED=true` on the server. |
+| Address search | Set `GEOCODIO_API_KEY` and a positive `GEOCODIO_DAILY_BUDGET` on the server. The budget defaults to zero. |
+
+For local development, put [browser settings](.env.example) in `.env.local` and [server settings](server/.env.example) in `server/.env`. Restart the affected process after editing.
+
+For Docker, use `--build-arg` for browser settings and `-e` for server settings. This example reads the three named values from your shell environment. Stop the first container before reusing port 8080.
 
 ```sh
-npm ci
-npm run dev
+docker build --build-arg VITE_PROTOMAPS_API_KEY -t chicago-display .
+docker run --rm -p 127.0.0.1:8080:8080 \
+  -e CTA_GTFS_RT_API_KEY -e CTA_DAILY_BUDGET \
+  -v chicago-display-data:/data chicago-display
 ```
 
-Open [the development site on port 5173](http://127.0.0.1:5173). For a frontend-only preview, choose **Demo**. For **Live**, open a second terminal at the repository root and run the Rust API.
+Leave `BIND_ADDR` unset in Docker so the container listens on its published port. To return CTA to scheduled service, remove the key and restart the server. A zero budget pauses realtime requests but leaves the board in prediction mode.
+
+### Location privacy
+
+A fixed-stop subscription sends stop IDs and filters without the pin. Nearby stop searches and ride requests send coordinates to the board server. The map provider sees the area in view and your IP address. Geocodio receives only addresses you submit. Anyone with a display link or export can read its coordinates.
+
+## How it works
+
+One [Rust/Axum service](server/src/api.rs) hosts the [React app](src/App.tsx) and its API. Each browser saves its own settings without an account. All displays share the same provider feeds.
+
+1. The editor [searches the catalog](server/src/nearby.rs) by distance. The board loads only pinned places. MapLibre requests visible route tiles that [the Rust build](server/build.rs) generates from checked-in route shapes.
+2. The [board service](server/src/service.rs) applies each pin’s filters to [SQLite timetables](server/src/schedule.rs) or [CTA predictions](server/src/gtfs_realtime.rs). One feed can fail while the other cards keep updating.
+3. A visible Live tab [subscribes](src/lib/useBoard.ts) over one same-origin WebSocket. It receives a compressed snapshot, then only changed sections. Hidden tabs disconnect and start fresh on return. If streaming fails, the browser [switches to incremental HTTP updates](docs/board-delivery.md).
+4. The browser counts down from the server’s clock and removes expired readings even during a disconnect. The production [service worker](scripts/build-sw.mjs) can reopen the interface offline. Live responses and map tiles stay out of that cache.
+
+### How often does the data change?
+
+The server checks **CTA and Metra timetables** daily. When a GTFS archive changes, a [separate importer](server/src/schedule/refresh.rs) builds a new SQLite database. The server validates it before switching over. Failed imports retry after 15 minutes. The last good edition remains usable through its coverage dates. Maintainers refresh [stop locations](server/README.md#catalog-refresh) and [route shapes](server/src/bin/import-routes.rs) separately.
+
+With **CTA realtime** enabled, CTA pins activate Trip Updates. Showing the map also requests Vehicle Positions. Each collector pauses after five idle minutes. Both share a rolling 24-hour budget that survives restarts. The default 2,880 attempts allow a 30-second interval for predictions alone or 60 seconds per feed with both active.
+
+## Development
+
+Use **Node.js 22.12+** (CI uses 24) and **Rust 1.94+**. From the repository root, run `npm ci` once. Start each process in its own terminal.
+
+| Command | Local service |
+| --- | --- |
+| `npm run dev:server` | The Rust API listens on [port 3001](http://127.0.0.1:3001/health/ready). Timetables and request budgets live in `server/data/runtime` by default. |
+| `npm run dev` | Vite serves the board on [port 5173](http://127.0.0.1:5173) and proxies `/api`, `/catalog`, and `/health` to the API. Override the target with `API_PROXY_TARGET`. |
+
+Development shows Divvy controls by default even when the server integration is off. For the transit-only layout that ships in Docker, set `VITE_DIVVY_ENABLED=false` in `.env.local` before starting Vite in a fresh browser profile.
+
+### Query one stop
+
+This request reproduces the Belmont train card from the [setup walkthrough](#set-up-a-screen). Use port `8080` for Docker or `3001` for the development API.
 
 ```sh
-npm run dev:server
+curl -fsS http://127.0.0.1:8080/api/v1/board/query \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "selections": [
+      {"id":"belmont","place_id":"cta:rail_station:41320","route":"Brown","limit":2}
+    ],
+    "vehicle_rules": []
+  }'
 ```
 
-Vite forwards `/api`, `/catalog`, and `/health` to the server on port 3001. To check startup, open [HTTP readiness](http://127.0.0.1:3001/health/ready), then [provider capabilities](http://127.0.0.1:3001/api/v1/capabilities) to see which sources and timetable dates are available.
+Inspect `cards[0].state` and `cards[0].events`. The limit applies **per destination**, so this one pin can return two Kimball trains and two Loop trains. Check `time_basis` to choose between `scheduled_at` and `expected_at`.
 
-### Connect optional services
-
-For local development, put backend settings in `server/.env` and browser settings in `.env.local`. Restart the affected dev server after a change. In Docker, pass browser settings as build arguments and backend settings as runtime environment variables. Every `VITE_*` value is public.
-
-| Feature | Setup |
-| --- | --- |
-| CTA live bus and rail | One server-side `CTA_GTFS_RT_API_KEY` enables both modes. Set `CTA_DAILY_BUDGET` to the allowance available to this service. |
-| Neighborhood basemap | Use an origin-restricted public `VITE_PROTOMAPS_API_KEY`, or set `VITE_MAP_STYLE_URL` to a compatible MapLibre style. For a custom production map, list its required HTTPS origins in `MAP_ORIGINS` on the server. |
-| Divvy stations and nearby vehicles | Enable `DIVVY_ENABLED=true` on the server and `VITE_DIVVY_ENABLED=true` for the production build once live-data and name permissions are confirmed. The development UI exposes shared mobility by default. |
-| Address search | Set a server-side `GEOCODIO_API_KEY` and a positive `GEOCODIO_DAILY_BUDGET`. Only a submitted search sends the address to the geocoder. |
-
-Fixed-stop board requests send the selected stops and filters. Searching the local directory in settings or requesting nearby vehicles sends the pin coordinates in a request body or a WebSocket message. The basemap provider receives requests for the area in view. Keep provider secrets out of browser variables, shared links, and Git. [Browser settings example](.env.example) · [Server settings example](server/.env.example)
-
-## How updates work
-
-One Rust/Axum service serves the built React site and its API. All displays share CTA Trip Updates. Maps with CTA stops also request Vehicle Positions. The two feeds share the same rolling request allowance. With the default 2,880 attempts per day, each active feed can refresh once a minute when both are in use.
-
-```mermaid
-flowchart TB
-    cta["CTA Trip Updates and Vehicle Positions"] -->|"Shared collectors"| live["Recent predictions and positions in memory"]
-    feeds["CTA and Metra timetable archives"] -->|"Import and validate"| db[("SQLite timetables")]
-    live --> api["Rust board API"]
-    db --> api
-    screen["Browser display"] -->|"Subscribe to stops and filters"| api
-    api -->|"Snapshot and changed sections"| screen
-```
-
-A visible board opens one same-origin WebSocket. Rust sends an initial board and updates only the sections that changed. The browser counts down locally and checks observation expiry even if the connection fails. A hidden or offline tab releases its subscription. On return it requests a fresh snapshot. Networks that block WebSockets use compressed HTTP updates with revision checks.
-
-GTFS archives and timetable databases stay on the server. The display receives its pinned stops, including those outside the map. Settings search nearby places on demand. The map requests versioned vector tiles for the current viewport. The service worker keeps the offline shell separate from live data and route tiles. See [delivery and transport security](docs/board-delivery.md) for wire formats, fallback behavior and deployment checks.
-
-The server checks each operator's timetable daily. A separate importer builds a candidate SQLite edition. After validation, the server switches editions atomically, so existing readers can finish and a failed import leaves the last usable edition available. The stop catalog and route shapes are versioned separately from the timetable. [Backend architecture and measured results](docs/railway-backend-spec.md)
-
-## Develop and test
-
-| If you are changing… | Start here |
-| --- | --- |
-| Display, settings, or map | [React components](src/components/), [app layout](src/App.tsx), [browser subscriptions](src/lib/useBoard.ts) |
-| A board request or response | [API contract](docs/implementation-contract.md), [Rust routes](server/src/api.rs), [browser schema validation](src/lib/schema.ts) |
-| Predictions or published departures | [CTA realtime adapter](server/src/gtfs_realtime.rs), [timetable queries](server/src/schedule.rs), [import and publication](server/src/schedule/) |
-| Stop locations or map lines | [Catalog refresh instructions](server/README.md#catalog-refresh), [route-shape importer](server/src/bin/import-routes.rs). Run `cargo run --manifest-path server/Cargo.toml --bin import-routes` to rebuild the bundled route geometry. |
-
-Run the frontend build and unit tests, the Rust checks, and the structural lint rules used in CI.
+### Run checks
 
 ```sh
 npm run check
+npx --yes --package=@ast-grep/cli@0.51.0 ast-grep scan
 cargo fmt --manifest-path server/Cargo.toml --check
 cargo clippy --locked --manifest-path server/Cargo.toml --all-targets -- -D warnings
 cargo test --locked --manifest-path server/Cargo.toml
-npx --yes --package=@ast-grep/cli@0.51.0 ast-grep scan
+npx playwright install chromium
+npm run test:e2e
+npm run test:offline
 ```
 
-For browser changes, run `npx playwright install chromium`, then `npm run test:e2e` and `npm run test:offline`. The offline test uses the production build created by `npm run check`. [Test guide](tests/README.md) · [Contributing](CONTRIBUTING.md) · [Security reporting](SECURITY.md)
+`npm run check` builds the production assets used by the offline test and runs the frontend unit tests. With the development API running, `node tests/api-smoke.mjs` checks real responses against the [frontend schemas](src/lib/schema.ts).
 
-## Host on Railway
+[Test guide](tests/README.md) · [CI workflow](.github/workflows/ci.yml) · [Contributing](CONTRIBUTING.md) · [Report a vulnerability](SECURITY.md)
 
-For an origin with no public ports, follow the [private hosting guide](docs/private-hosting.md). For a fleet of 1,000 always-on screens, see the [hosting cost comparison](docs/hosting-costs.md).
+## Hosting
 
-Deploy the root Dockerfile as **one always-on display service with a persistent volume mounted at `/data`**. Apply the [service settings](server/README.md#railway-setup) in the host. The server binds Railway's injected `PORT`. Store provider keys in runtime variables. The volume holds timetable editions and rolling request budgets. Board settings stay in each browser.
+Run **one always-on instance** of the [Docker image](Dockerfile) with a persistent volume at `/data`. Serve the site, API, and WebSocket on one HTTPS hostname. Preserve the original `Host`, `Origin`, and WebSocket upgrade headers. The app has no sign-in. To limit access to a household or fleet, put authentication in front of the whole site.
 
-Before directing riders to a new instance, check `/health/ready`, inspect each operator's coverage in `/api/v1/capabilities`, and open a board with a real stop. HTTP readiness can succeed while the first timetable is importing. The image has been tested locally on Linux, including restart with a populated volume. Public-provider permissions and Railway acceptance checks remain open. [Railway setup and JSON-cache migration](server/README.md) · [Provider launch review](docs/mobility-compliance-review.md)
+- [Railway setup](server/README.md#railway-setup) covers volume sizing, health checks, and deployment settings.
+- [Private hosting](docs/private-hosting.md) covers a dedicated reverse proxy or Cloudflare Tunnel with no public origin port. With the proxy configured, omitting `PUBLIC_ORIGIN` leaves only health checks available.
+- [Hosting costs and capacity](docs/hosting-costs.md) explains the assumptions behind larger deployments.
+
+Before putting a screen into service, check `/health/ready` for the server and stop catalog, then `/api/v1/capabilities` for each operator’s `active_source` and schedule coverage. Open a real stop and verify its departures. Readiness can succeed during the first timetable import.
+
+**Public launch review is still open.** Check the [provider review](docs/mobility-compliance-review.md) before publishing. Keep Divvy and Geocodio off for public use until their data, branding, and account permissions are resolved.
 
 ## License and data notices
 
-Source code is licensed under MIT. Transit data, map tiles, fonts, and dependencies retain their respective licenses. Data provided by Chicago Transit Authority. This independent app is not made or endorsed by CTA or sponsored or operated by Metra. [Source license](LICENSE) · [Data and map sources](docs/data-sources.md) · [Application notices](public/data-notices.html)
+The source code uses the [MIT license](LICENSE). Transit data, maps, fonts, and dependencies retain their own terms. See [data sources and credits](docs/data-sources.md) and include the [application notices](public/data-notices.html) wherever people access or download the app.
 
-## City of Chicago data notice
+Data provided by Chicago Transit Authority. This app is not made or endorsed by CTA. It is not sponsored or operated by Metra.
+
+### City of Chicago data notice
 
 This site provides applications using data that has been modified for use from its original source, www.cityofchicago.org, the official website of the City of Chicago. The City of Chicago makes no claims as to the content, accuracy, timeliness, or completeness of any of the data provided at this site. The data provided at this site is subject to change at any time. It is understood that the data provided at this site is being used at one’s own risk.
 
-[City of Chicago data terms](https://www.chicago.gov/city/en/narr/foia/data_disclaimer.html). The [app notice](public/data-notices.html) must accompany application access/download surfaces.
+[City of Chicago Data Terms of Use](https://www.chicago.gov/city/en/narr/foia/data_disclaimer.html)
