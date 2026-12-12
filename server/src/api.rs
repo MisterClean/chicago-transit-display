@@ -1,3 +1,6 @@
+mod ingress;
+pub use ingress::Ingress;
+
 use crate::{
     domain::*,
     service::{self, AppState},
@@ -74,7 +77,7 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         state.settings.map_origins.join(" ")
     );
     let csp=HeaderValue::from_str(&format!("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: {maps}; connect-src 'self' blob: {maps}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")).expect("validated HTTPS origins");
-    let admission = Arc::new(Admission::new());
+    let admission = Arc::new(Admission::new(state.settings.ingress.clone()));
     router
         .layer(axum::Extension(crate::delivery::Connections::new()))
         .layer(middleware::from_fn_with_state(admission, admit))
@@ -269,10 +272,10 @@ struct Window {
 struct Admission {
     window: Mutex<Window>,
     slots: tokio::sync::Semaphore,
-    railway: bool,
+    ingress: Ingress,
 }
 impl Admission {
-    fn new() -> Self {
+    fn new(ingress: Ingress) -> Self {
         Self {
             window: Mutex::new(Window {
                 start: Instant::now(),
@@ -280,8 +283,7 @@ impl Admission {
                 clients: HashMap::new(),
             }),
             slots: tokio::sync::Semaphore::new(64),
-            railway: std::env::var_os("RAILWAY_PUBLIC_DOMAIN").is_some()
-                && std::env::var("TRUST_RAILWAY_EDGE").as_deref() == Ok("true"),
+            ingress,
         }
     }
     fn allow(&self, ip: Option<IpAddr>) -> bool {
@@ -296,28 +298,30 @@ impl Admission {
         if w.total >= 6000 {
             return false;
         }
+        if let Some(ip) = ip {
+            let count = w.clients.entry(ip).or_default();
+            if *count >= 600 {
+                return false;
+            }
+            *count += 1;
+        }
         w.total += 1;
-        let Some(ip) = ip else { return true };
-        let count = w.clients.entry(ip).or_default();
-        *count += 1;
-        *count <= 600
+        true
     }
 }
 async fn admit(State(a): State<Arc<Admission>>, req: Request, next: Next) -> Response {
-    if req.uri().path().starts_with("/health/") {
+    if matches!(req.uri().path(), "/health/live" | "/health/ready") {
         return next.run(req).await;
     }
+    let Ok(_permit) = a.slots.try_acquire() else {
+        return retry(StatusCode::SERVICE_UNAVAILABLE, "Server is busy.", 2);
+    };
     let peer = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|p| p.0.ip());
-    let ip = if a.railway {
-        req.headers()
-            .get("x-real-ip")
-            .and_then(|h| h.to_str().ok()?.parse().ok())
-            .or(peer)
-    } else {
-        peer
+    let Ok(ip) = a.ingress.client_ip(peer, req.headers()).await else {
+        return error(StatusCode::FORBIDDEN, "Request rejected.");
     };
     let mut req = req;
     if let Some(addr) = ip {
@@ -326,9 +330,6 @@ async fn admit(State(a): State<Arc<Admission>>, req: Request, next: Next) -> Res
     if !a.allow(ip) {
         return retry(StatusCode::TOO_MANY_REQUESTS, "Request budget reached.", 60);
     }
-    let Ok(_permit) = a.slots.try_acquire() else {
-        return retry(StatusCode::SERVICE_UNAVAILABLE, "Server is busy.", 2);
-    };
     next.run(req).await
 }
 async fn response_headers(req: Request, next: Next) -> Response {

@@ -13,6 +13,7 @@ use tokio::sync::{Notify, RwLock, Semaphore};
 
 #[derive(Clone)]
 pub struct Settings {
+    pub ingress: crate::api::Ingress,
     pub map_origins: Vec<String>,
     pub cta_budget: u32,
     pub geocode_budget: u32,
@@ -23,6 +24,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            ingress: Default::default(),
             map_origins: vec![],
             gtfs_rt_key: None,
             geocodio_key: None,
@@ -47,6 +49,7 @@ impl Settings {
             map_origins.push(origin.to_owned());
         }
         Ok(Self {
+            ingress: crate::api::Ingress::from_env()?,
             map_origins,
             cta_budget: std::env::var("CTA_DAILY_BUDGET").map_or(Ok(2880), |s| s.parse())?,
             geocode_budget: std::env::var("GEOCODIO_DAILY_BUDGET").map_or(Ok(0), |s| s.parse())?,
