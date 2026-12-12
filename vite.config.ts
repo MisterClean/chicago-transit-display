@@ -8,7 +8,7 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5173, strictPort: true,
       proxy: Object.fromEntries(['/api', '/health', '/catalog'].map(path => [path, {
-        target: env.API_PROXY_TARGET || 'http://127.0.0.1:3001', changeOrigin: true,
+        ws: path === '/api', target: env.API_PROXY_TARGET || 'http://127.0.0.1:3001', changeOrigin: false,
       }])),
     },
     build: { chunkSizeWarningLimit: 1100 },

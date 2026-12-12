@@ -36,14 +36,31 @@ pub fn allowed_url(url: &Url) -> bool {
         )
 }
 
-pub fn client() -> Result<Client, reqwest::Error> {
+// Select the provider explicitly, including in standalone importer binaries.
+// Hybrid TLS 1.3 where supported, Web PKI validation on every connection.
+fn provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::aws_lc_rs::default_provider()
+}
+
+pub fn https() -> reqwest::ClientBuilder {
+    let provider = provider();
+    let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let tls = rustls::ClientConfig::builder_with_provider(provider.into())
+        .with_safe_default_protocol_versions()
+        .expect("AWS-LC supports the default TLS versions")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     Client::builder()
+        .https_only(true)
+        .use_preconfigured_tls(tls)
+        .redirect(reqwest::redirect::Policy::none())
+}
+
+pub fn client() -> Result<Client, reqwest::Error> {
+    https()
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(12))
         .user_agent("ChicagoTransitDisplay/0.1 (open-source Chicago mobility display)")
-        // Redirects are not needed by the documented endpoints. Denying every redirect
-        // also prevents credentials crossing providers and makes discovery fail closed.
-        .redirect(reqwest::redirect::Policy::none())
         .build()
 }
 
@@ -92,4 +109,12 @@ pub async fn bytes(client: &Client, url: Url, max_bytes: usize) -> Result<Vec<u8
 
 pub async fn json(client: &Client, url: Url, max_bytes: usize) -> Result<Value, FeedError> {
     serde_json::from_slice(&bytes(client, url, max_bytes).await?).map_err(|_| FeedError::invalid())
+}
+
+#[test]
+fn upstream_tls_prefers_hybrid_key_exchange() {
+    assert_eq!(
+        provider().kx_groups[0].name(),
+        rustls::NamedGroup::X25519MLKEM768
+    );
 }

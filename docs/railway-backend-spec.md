@@ -1,5 +1,7 @@
 # Chicago transit display · first-release backend
 
+This document records the original design and measurements. The [current delivery protocol](board-delivery.md) supersedes the polling and citywide download recommendations below.
+
 **First-release architecture, December 6, 2026.** Run one small Rust service on Railway. It serves the website, fetches CTA Trip Updates once for everyone using the display, and answers each browser from the latest local data. Keep predictions in memory and published timetables in an indexed SQLite file on one persistent volume. Each browser owns its saved display.
 
 **Keep the page open.** A lobby screen showing Merchandise Mart can count down locally every second. About every 30 seconds it asks Railway for the latest predictions for its stops. The map stays put, the selected cards stay visible, and opening another screen adds no extra CTA request while collection is active. The existing browser already works much like this. For launch, spend the engineering effort on accurate arrivals, bounded memory, and recovery after interruptions. Revisit push delivery if a measured delay matters to riders.

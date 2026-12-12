@@ -84,13 +84,16 @@ use tokio::sync::Mutex;
 
 pub struct Places {
     pub data: Catalog,
-    pub bytes: axum::body::Bytes,
+    pub(crate) bytes: tokio::sync::OnceCell<axum::body::Bytes>,
     index: HashMap<String, usize>,
+    pub(crate) by_lat: Vec<usize>,
 }
 impl Places {
     fn new(mut data: Catalog) -> Result<Self, Error> {
         data.places.sort_unstable_by(|a, b| a.id.cmp(&b.id));
-        let hash = Sha256::digest(serde_json::to_vec(&data)?);
+        let mut digest = Sha256::new();
+        serde_json::to_writer(&mut digest, &data)?;
+        let hash = digest.finalize();
         data.version = format!("{}-{:x}", data.version, hash);
         let index = data
             .places
@@ -98,8 +101,11 @@ impl Places {
             .enumerate()
             .map(|(i, p)| (p.id.clone(), i))
             .collect();
+        let mut by_lat: Vec<_> = (0..data.places.len()).collect();
+        by_lat.sort_unstable_by(|&a, &b| data.places[a].lat.total_cmp(&data.places[b].lat));
         Ok(Self {
-            bytes: serde_json::to_vec(&data)?.into(),
+            by_lat,
+            bytes: Default::default(),
             data,
             index,
         })
@@ -170,6 +176,8 @@ pub struct AppState {
     pub(crate) positions_wake: Arc<Notify>,
     writer: Arc<Mutex<()>>,
     pub slots: Arc<Semaphore>,
+    pub(crate) search_slots: Arc<Semaphore>,
+    pub(crate) updates: tokio::sync::watch::Sender<crate::delivery::Feeds>,
     pub geocode_slots: Arc<Semaphore>,
     pub data_dir: PathBuf,
 }
@@ -195,6 +203,8 @@ impl AppState {
             positions_wake: Default::default(),
             writer: Default::default(),
             slots: Arc::new(Semaphore::new(4)),
+            search_slots: Arc::new(Semaphore::new(2)),
+            updates: tokio::sync::watch::Sender::new(Default::default()),
             geocode_slots: Arc::new(Semaphore::new(1)),
             data_dir: std::env::var_os("DATA_DIR")
                 .map(PathBuf::from)
@@ -236,6 +246,7 @@ impl AppState {
         if cta_changed {
             cache.cta = None;
         }
+        self.updates.send_modify(|f| f.catalog += 1);
         Ok(())
     }
     pub fn providers(&self, cache: &Cache, now: DateTime<Utc>) -> Vec<Provider> {
@@ -261,11 +272,11 @@ impl AppState {
         query: BoardQuery,
         now: DateTime<Utc>,
     ) -> Result<BoardResponse, &'static str> {
-        let permit = self
-            .slots
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| "Board readers are busy.")?;
+        let permit = self.slots.clone();
+        let permit = tokio::time::timeout(Duration::from_secs(1), permit.acquire_owned())
+            .await
+            .map_err(|_| "Board readers are busy.")?
+            .map_err(|_| "Board readers unavailable.")?;
         let view = self.cache.read().await.clone();
         let mut waking_positions = false;
         {
@@ -487,6 +498,9 @@ impl AppState {
                     card.vehicles.truncate(r.limit);
                 }
             }
+        }
+        for ride in &mut card.vehicles {
+            view.catalog.label_ride(ride);
         }
         card.observation(
             f.clone(),
@@ -740,12 +754,14 @@ async fn divvy_loop(state: AppState) {
                             }
                         }
                         cache.stations = Arc::new(stations);
+                        state.updates.send_modify(|f| f.divvy += 1);
                     }
                     "free_bike_status" => {
                         let vehicles = parse_vehicles(body, &types, now)?;
                         let (observed, _) = gbfs_meta(body, now)?;
                         let mut c = state.cache.write().await;
                         c.vehicles = Arc::new(vehicles);
+                        state.updates.send_modify(|f| f.divvy += 1);
                         c.vehicles_freshness = Some(Freshness::new(now, Some(observed), 90, 120));
                     }
                     _ => {}

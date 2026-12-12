@@ -226,8 +226,7 @@ async fn check(state: &AppState, client: &Client, dir: &Path, op: Operator) -> R
     Ok(())
 }
 pub async fn run(state: AppState, dir: PathBuf) -> Result<(), Error> {
-    let client = Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
+    let client = crate::transport::https()
         .timeout(Duration::from_secs(180))
         .connect_timeout(Duration::from_secs(10))
         .build()?;

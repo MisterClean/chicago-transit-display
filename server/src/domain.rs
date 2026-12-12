@@ -317,7 +317,7 @@ impl BoardCard {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Selection {
     pub id: String,
@@ -326,7 +326,7 @@ pub struct Selection {
     pub destination: Option<String>,
     pub limit: usize,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VehicleRule {
     pub id: String,
@@ -350,7 +350,7 @@ impl Origin {
             && (-88.00..=-87.45).contains(&self.lon)
     }
 }
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoardQuery {
     #[serde(default)]

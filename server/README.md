@@ -36,6 +36,10 @@ Use this repository's root Dockerfile and `railway.toml`. One always-on service 
 
 For local container testing, build with `docker build -t chicago-display .` and run `docker run --rm -p 127.0.0.1:8080:8080 -v chicago-display-data:/data chicago-display`. The first cold start fetches public timetables. A live Railway deployment and a prolonged kiosk soak are separate release checks. [Railway volumes](https://docs.railway.com/volumes) · [Railway configuration schema](https://railway.com/railway.schema.json)
 
+## Display subscriptions
+
+The [delivery protocol](../docs/board-delivery.md) covers single-board WebSockets, incremental HTTP fallback, private neighborhood search and cacheable tiles. Preserve the original Host and Origin through the WebSocket proxy. Use HTTPS on public domains and enable trusted client IP forwarding only for exclusive Railway ingress. The catalog and query endpoints below remain available for older clients.
+
 ## What works
 
 - `GET /api/v1/capabilities`: connection state, limits and attribution.

@@ -15,6 +15,8 @@ FROM rust:1.94-bookworm AS rust
 WORKDIR /work/server
 COPY server/Cargo.toml server/Cargo.lock ./
 COPY server/src src
+COPY server/build.rs ./
+COPY public/data/transit-routes.geojson /work/public/data/transit-routes.geojson
 COPY server/data/catalog.json data/catalog.json
 RUN cargo build --jobs 1 --locked --release --bin near-and-next-server && strip target/release/near-and-next-server
 

@@ -87,7 +87,7 @@ export default function LocationSettings({ config, catalog, providers, mode, dra
             <span><strong>{place.name}</strong><small><OperatorLabel provider={place.provider_id} />{place.direction && ` · ${place.direction}`}{place.routes.length > 0 && ` · ${place.routes.join(', ')}`}{mode === 'live' && provider && provider.connection_state !== 'enabled' && ' · Data unavailable'}</small></span><span className="place-distance">{formatDistance(place.distance, config.preferences.distance_unit)}</span>
           </label>;
         })}
-        {!draft.suggestions.length && <p className="field-hint">{mode === 'demo' ? 'No sample stops near this pin. Live mode has the full Chicago catalog.' : catalog.version ? 'No stops found nearby. You can keep your pinned stops and search a wider area in Connections.' : 'Waiting for the live stop catalog. You can still apply your pin and keep your stops.'}</p>}
+        {draft.nearby.loading ? <p role="status">Finding nearby stops…</p> : draft.nearby.failed ? <p role="alert">Nearby search unavailable. <button onClick={draft.nearby.retry}>Retry</button></p> : !draft.suggestions.length && <p className="field-hint">{mode === 'demo' ? 'No sample stops near this pin. Live mode has the full Chicago catalog.' : catalog.version ? 'No stops found nearby. You can keep your pinned stops and search a wider area in Connections.' : 'Waiting for the live stop catalog. You can still apply your pin and keep your stops.'}</p>}
       </div>
       {draft.replaceStops && draft.suggestions.length > 0 && draft.chosen.length === 0 && <p className="field-hint" role="status">Choose at least one stop or keep your current pins.</p>}
     </fieldset>

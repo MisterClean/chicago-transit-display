@@ -6,6 +6,7 @@ import {
   SlidersHorizontal, TrainFront, TramFront, Trash2, TriangleAlert, X, Zap,
 } from 'lucide-react';
 import LocationSettings from './LocationSettings';
+import { useNearby } from '../lib/useNearby';
 import { useLocationDraft } from '../lib/useLocationDraft';
 import { metraDisclaimer, stationDataDate } from '../lib/data-notices';
 import { exportConfig, importConfig, displayLink, resetConfig } from '../lib/config';
@@ -39,7 +40,7 @@ export default function SetupPanel({ config, setConfig, catalog, providers, mode
   const [feedbackError, setFeedbackError] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const location = useLocationDraft(config, catalog);
+  const location = useLocationDraft(config, catalog, tab === 'location');
   const applyRef = useRef<HTMLButtonElement>(null);
   const doneRef = useRef<HTMLButtonElement>(null);
   function requestClose(action = onClose) {
@@ -131,9 +132,11 @@ function ConnectionsSettings({ config, setConfig, catalog, providers, mode, anno
   const [connectionView, setConnectionView] = useState<'discover' | 'pinned'>('discover');
   const total = config.selections.length + config.vehicle_rules.length;
   const limitReached = total >= 12;
-  const places = useMemo(() => catalog.places.map(place => ({ ...place, distance: distanceMeters(config.origin, place) }))
+  const nearby = useNearby(catalog, connectionView === 'discover' ? { origin: config.origin, radius_m: radius, kind: category === 'all' ? undefined : category, search } : null);
+  const places = useMemo(() => nearby.places.map(place => ({ ...place, distance: distanceMeters(config.origin, place) }))
     .filter(place => (category === 'all' || place.kind === category) && place.distance <= radius && `${place.name} ${place.routes.join(' ')} ${place.direction ?? ''}`.toLowerCase().includes(search.toLowerCase().trim()))
-    .sort((a, b) => a.distance - b.distance), [catalog, config.origin, category, radius, search]);
+    .sort((a, b) => a.distance - b.distance), [nearby.places, config.origin, category, radius, search]);
+  const totalFound = nearby.total ?? places.length;
 
   function togglePlace(place: Place) {
     const pinned = config.selections.some(selection => selection.place_id === place.id);
@@ -162,14 +165,19 @@ function ConnectionsSettings({ config, setConfig, catalog, providers, mode, anno
       <div className="category-filters" role="group" aria-label="Connection category">{categories.filter(item => sharedMobility || item.id !== 'shared_station').map(item => <button key={item.id} aria-pressed={category === item.id} className={category === item.id ? 'active' : ''} onClick={() => { setCategory(item.id); setRadius(item.radius); }}><item.icon size={16} />{item.label}</button>)}</div>
       {category === 'shared_station' && vehicleSettings}
       <div className="discovery-search"><div className="search-field"><Search size={17} /><input aria-label="Search stops and stations" placeholder="Search a stop, station, or route" value={search} onChange={event => setSearch(event.target.value)} /></div><label className="radius-field">Within<select aria-label="Discovery radius" value={radius} onChange={event => setRadius(Number(event.target.value))}>{[800, 1600, 2000, 5000, 10000].map(value => <option key={value} value={value}>{formatDistance(value, config.preferences.distance_unit)}</option>)}<option value={80000}>Chicago region</option></select></label></div>
-      <div className="results-heading"><span>{places.length} {places.length === 1 ? 'place' : 'places'} found</span><span>Nearest first · approximate distance</span></div>
-      <div className="place-results">{places.length ? places.map(place => {
+      <div className="results-heading"><span>{totalFound} {totalFound === 1 ? 'place' : 'places'} found</span><span>Nearest first · approximate distance</span></div>
+      <div className="place-results">{nearby.loading ? <p role="status">Finding nearby stops…</p> : nearby.failed ? <p role="alert">Nearby search unavailable. <button onClick={nearby.retry}>Retry</button></p> : places.length ? places.map(place => {
         const selected = config.selections.some(selection => selection.place_id === place.id);
         const Icon = categories.find(item => item.id === place.kind)?.icon ?? MapPin;
         const provider = providers.find(item => item.id === place.provider_id);
         return <div className={`place-result${selected ? ' is-selected' : ''}`} key={place.id}><span className={`place-icon kind-${place.kind}`}><Icon size={22} /></span><div className="place-copy"><strong>{place.name}</strong><span>{place.direction || categories.find(item => item.id === place.kind)?.label}{place.routes.length > 0 && <span className="place-routes"> · {place.routes.slice(0, 5).join(', ')}</span>}</span>{mode === 'live' && provider && provider.connection_state !== 'enabled' && <small className="provider-pending">{provider.connection_state === 'pending' ? 'Integration pending' : 'Provider not connected'}</small>}</div><span className="place-distance">{formatDistance(place.distance, config.preferences.distance_unit)}</span><button className={`pin-button${selected ? ' pinned' : ''}`} aria-label={`${selected ? 'Unpin' : 'Pin'} ${place.name}${place.direction ? ` ${place.direction}` : ''}`} aria-pressed={selected} disabled={!selected && limitReached} onClick={() => togglePlace(place)}>{selected ? <Check size={17} /> : <Plus size={17} />}</button></div>;
       }) : <div className="no-results"><Search size={27} /><strong>No stops in this search.</strong><p>Try a different name, category, or a larger radius.</p><button className="secondary-button" onClick={() => setRadius(Math.min(80000, radius * 2))}>Expand the search</button></div>}</div>
-      <p className="catalog-note">{catalog.coverage_note || 'Stop choices come from the connected catalog.'} {metraDisclaimer} {mode === 'demo' ? 'This is a sample catalog for the demo board.' : `Station data updated ${stationDataDate(catalog.version)}.`}</p>
+      {catalog.localized && !nearby.loading && !nearby.failed && (nearby.offset > 0 || totalFound > 100) && <div className="segmented-control">
+        <button disabled={!nearby.offset} onClick={() => nearby.go(Math.max(0, nearby.offset - 100))}>Previous</button>
+        <span>{nearby.offset + 1}–{nearby.offset + places.length}</span>
+        <button disabled={nearby.offset + 100 >= totalFound} onClick={() => nearby.go(nearby.offset + 100)}>Next</button>
+      </div>}
+      <p className="catalog-note">{nearby.note || 'Stop choices come from the connected catalog.'} {metraDisclaimer} {mode === 'demo' ? 'This is a sample catalog for the demo board.' : `Station data updated ${stationDataDate(catalog.version)}.`}</p>
     </> : <div className="pinned-list">{!config.selections.length && !config.vehicle_rules.length && <div className="no-results"><MapPin size={26} /><strong>No stops selected</strong><p>Choose a nearby stop to add it to the display.</p></div>}{config.selections.map((selection, index) => {
       const place = catalog.places.find(item => item.id === selection.place_id);
       return <div className="pinned-item" key={selection.id}><div className="pinned-topline"><span className="pinned-number">{String(index + 1).padStart(2, '0')}</span><div><strong>{place?.name ?? 'Stop no longer in catalog'}</strong><small>{place?.direction || place?.kind.replaceAll('_', ' ') || selection.place_id}</small></div><div className="reorder-buttons"><button className="icon-button" aria-label={`Move ${place?.name ?? 'stop'} up`} disabled={index === 0} onClick={() => moveSelection(index, -1)}><ArrowUp size={16} /></button><button className="icon-button" aria-label={`Move ${place?.name ?? 'stop'} down`} disabled={index === config.selections.length - 1} onClick={() => moveSelection(index, 1)}><ArrowDown size={16} /></button><button className="icon-button remove-button" aria-label={`Remove ${place?.name ?? 'stop'}`} onClick={() => setConfig(current => ({ ...current, selections: current.selections.filter(item => item.id !== selection.id) }))}><Trash2 size={15} /></button></div></div>

@@ -214,6 +214,7 @@ pub(crate) async fn collect(state: AppState, key: String) {
                     old.freshness.source_observed_at <= snapshot.freshness.source_observed_at
                 }) {
                     cache.positions = Some(snapshot.into());
+                    state.updates.send_modify(|f| f.positions += 1);
                 }
                 failures = 0;
                 super::REFRESH_INTERVAL

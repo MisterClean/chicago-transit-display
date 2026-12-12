@@ -96,11 +96,12 @@ export default function MobilityMap({ origin, places, rides, positions, unit, ca
   useEffect(() => { if (selected) detailClose.current?.focus(); }, [selected]);
 
   useEffect(() => {
+    if (editing || (!key && !customStyle)) return;
     let active = true;
     setRoutesError(false);
     void loadRoutes().then(data => { if (active) setRoutes(data); }).catch(() => { if (active) setRoutesError(true); });
     return () => { active = false; };
-  }, [attempt]);
+  }, [attempt, editing, key, customStyle]);
 
   useEffect(() => {
     let disposed = false;
@@ -181,12 +182,15 @@ export default function MobilityMap({ origin, places, rides, positions, unit, ca
   useEffect(() => {
     const instance = map.current;
     if (!instance || !routes || !generation || editing || !instance.getStyle()) return;
-    if (!instance.getSource('transit-routes')) instance.addSource('transit-routes', { type: 'geojson', data: routes });
+    if (!instance.getSource('transit-routes')) instance.addSource('transit-routes', {
+      type: 'vector', minzoom: routes.minzoom, maxzoom: routes.maxzoom,
+      tiles: [location.origin + '/api/v1/tiles/' + routes.version + '/{z}/{x}/{y}'],
+    });
     const lines = [...new Set([...pinnedLines.values()].flat())];
     for (const kind of ['bus', 'rail', 'metra'] as const) {
       const id = `transit-${kind}`;
       if (!instance.getLayer(id)) {
-        instance.addLayer({ id, type: 'line', source: 'transit-routes', filter: ['==', ['get', 'kind'], kind], layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': kind === 'bus' ? '#537fe6' : ['get', 'color'], 'line-width': kind === 'bus' ? 3 : 4, ...(kind === 'metra' ? { 'line-dasharray': [3, 1.5] } : {}) } });
+        instance.addLayer({ id, type: 'line', source: 'transit-routes', 'source-layer': 'routes', filter: ['==', ['get', 'kind'], kind], layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': kind === 'bus' ? '#537fe6' : ['get', 'color'], 'line-width': kind === 'bus' ? 3 : 4, ...(kind === 'metra' ? { 'line-dasharray': [3, 1.5] } : {}) } });
       }
       const field = kind === 'rail' ? 'name' : 'route';
       const highlighted = kind === 'rail' ? lines.map(line => line + ' Line') : lines;

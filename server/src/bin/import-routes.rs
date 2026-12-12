@@ -180,10 +180,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     ];
     // Static archives are much larger than realtime responses (CTA is about 100 MB).
     // Keep the realtime client's short deadline unchanged.
-    let client = reqwest::Client::builder()
+    let client = near_and_next_server::transport::https()
         .connect_timeout(std::time::Duration::from_secs(15))
         .timeout(std::time::Duration::from_secs(90))
-        .redirect(reqwest::redirect::Policy::none())
         .user_agent("ChicagoTransitDisplay/0.1 (GTFS geometry importer)")
         .build()?;
     let mut all = Vec::new();

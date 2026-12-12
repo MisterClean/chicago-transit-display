@@ -254,3 +254,97 @@ async fn quota_is_shared_across_connections_and_survives_restart() {
     assert!(reserve(dir.clone(), "geocode", 0, 0).await.unwrap() > 0);
     assert_eq!(reserve(dir, "geocode", 1, 0).await.unwrap(), 0);
 }
+
+#[tokio::test]
+async fn stateless_updates_validate_revisions_and_elide_unchanged_cards() {
+    let path = "/api/v1/board/updates";
+    let (status, first) = request(path, Some(json!({"query":query()}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        first["metadata"]["cards"][0]["place"]["name"],
+        "Merchandise Mart"
+    );
+    assert_eq!(first["revisions"].as_array().unwrap().len(), 3);
+    let (_, delta) = request(
+        path,
+        Some(json!({"query":query(),"revisions":first["revisions"]})),
+    )
+    .await;
+    assert_eq!(delta["cards"], json!([null]));
+    assert!(delta.get("metadata").is_none());
+    assert!(delta.get("positions").is_none());
+    assert_eq!(
+        request(path, Some(json!({"query":query(),"revisions":["wrong"]})))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn discovery_is_geographic_paginated_and_does_not_echo_an_origin() {
+    let origin = json!({"lat":41.939751,"lon":-87.65338});
+    let path = "/api/v1/nearby";
+    let (status, first) = request(path, Some(json!({"origin":origin,"radius_m":2000}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["places"].as_array().unwrap().len(), 100);
+    assert!(first.get("origin").is_none());
+    let (_, second) = request(
+        path,
+        Some(json!({"origin":origin,"radius_m":2000,"offset":100})),
+    )
+    .await;
+    assert_eq!(second["total"], first["total"]);
+    assert!(!second["places"].as_array().unwrap().is_empty());
+    assert!(
+        second["places"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| !first["places"].as_array().unwrap().contains(p))
+    );
+    let (_, filtered) = request(
+        path,
+        Some(json!({"origin":origin,"radius_m":800,"kind":"rail_station","search":"belmont"})),
+    )
+    .await;
+    assert_eq!(filtered["places"][0]["id"], "cta:rail_station:41320");
+    for body in [
+        json!({"origin":origin,"radius_m":80001}),
+        json!({"origin":origin,"radius_m":80000,"suggestions":true}),
+        json!({"origin":{"lat":0,"lon":0},"radius_m":2000}),
+    ] {
+        assert_eq!(request(path, Some(body)).await.0, StatusCode::BAD_REQUEST);
+    }
+}
+
+#[tokio::test]
+async fn route_tiles_are_small_immutable_and_version_scoped() {
+    let (_, manifest) = request("/api/v1/routes", None).await;
+    let version = manifest["version"].as_str().unwrap();
+    let app = router(AppState::new(Settings::default()).unwrap(), None);
+    let url = |version: &str| {
+        Request::builder()
+            .uri(format!("/api/v1/tiles/{version}/12/1050/1521"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    let tile = app.clone().oneshot(url(version)).await.unwrap();
+    assert_eq!(tile.status(), StatusCode::OK);
+    assert!(
+        tile.headers()["cache-control"]
+            .to_str()
+            .unwrap()
+            .contains("immutable")
+    );
+    assert_eq!(
+        tile.headers()["content-type"],
+        "application/vnd.mapbox-vector-tile"
+    );
+    let size = tile.into_body().collect().await.unwrap().to_bytes().len();
+    assert!((100..100_000).contains(&size));
+    assert_eq!(
+        app.oneshot(url("outdated")).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+}

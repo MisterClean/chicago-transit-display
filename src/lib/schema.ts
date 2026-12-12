@@ -34,4 +34,4 @@ export const boardSchema = z.object({
   transit_positions: z.object({ freshness: freshnessSchema, vehicles: z.array(positionSchema).max(96) }).optional(),
   schema_version: z.literal(1), server_time: timestamp, next_poll_after_s: z.number().min(1).max(3600), catalog_version: label, cards: z.array(cardSchema).max(12), providers: z.array(providerSchema).max(20), attributions: z.array(z.string().max(2000)).max(30) });
 export const catalogSchema = z.object({ version: label, places: z.array(placeSchema).max(30000), coverage_note: z.string().max(3000) });
-export const capabilitiesSchema = z.object({ schema_version: z.literal(1), catalog_version: label, providers: z.array(providerSchema).max(20), geocoding: z.boolean(), limits: z.object({ max_cards: z.number().int(), max_radius_m: z.number().int() }) });
+export const capabilitiesSchema = z.object({ delivery: z.literal(1).optional(), schema_version: z.literal(1), catalog_version: label, providers: z.array(providerSchema).max(20), geocoding: z.boolean(), limits: z.object({ max_cards: z.number().int(), max_radius_m: z.number().int() }) });

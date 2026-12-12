@@ -477,3 +477,17 @@ fn corrupt_active_edition_and_failed_publish_preserve_the_last_good_backup() {
     second.fill_card(&mut board, &selection(), at);
     assert_eq!(board.state, CardState::Ready);
 }
+
+#[test]
+fn timetable_cache_reuses_fresh_rows_and_invalidates_after_departure() {
+    let store = fixture(&[]);
+    let before = card(&store, "2026-09-17T06:09:40Z");
+    let again = card(&store, "2026-09-17T06:09:55Z");
+    assert_eq!(before.events[0].id, again.events[0].id);
+    assert_eq!(
+        before.freshness.unwrap().fetched_at,
+        again.freshness.unwrap().fetched_at
+    );
+    let after = card(&store, "2026-09-17T06:10:01Z");
+    assert!(after.events.iter().all(|e| e.id != before.events[0].id));
+}

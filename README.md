@@ -87,7 +87,7 @@ For local development, put backend settings in `server/.env` and browser setting
 | Divvy stations and nearby vehicles | Enable `DIVVY_ENABLED=true` on the server and `VITE_DIVVY_ENABLED=true` for the production build once live-data and name permissions are confirmed. The development UI exposes shared mobility by default. |
 | Address search | Set a server-side `GEOCODIO_API_KEY` and a positive `GEOCODIO_DAILY_BUDGET`. Only a submitted search sends the address to the geocoder. |
 
-Fixed-stop board requests send the selected stops and filters. A nearby-vehicle search also sends the pin coordinates. The basemap provider receives requests for the area in view. Keep provider secrets out of browser variables, shared links, and Git. [Browser settings example](.env.example) · [Server settings example](server/.env.example)
+Fixed-stop board requests send the selected stops and filters. Searching the local directory in settings or requesting nearby vehicles sends the pin coordinates in a request body or a WebSocket message. The basemap provider receives requests for the area in view. Keep provider secrets out of browser variables, shared links, and Git. [Browser settings example](.env.example) · [Server settings example](server/.env.example)
 
 ## How updates work
 
@@ -99,11 +99,13 @@ flowchart TB
     feeds["CTA and Metra timetable archives"] -->|"Import and validate"| db[("SQLite timetables")]
     live --> api["Rust board API"]
     db --> api
-    screen["Browser display"] -->|"POST selected stops and filters"| api
-    api -->|"Times, freshness and next poll interval"| screen
+    screen["Browser display"] -->|"Subscribe to stops and filters"| api
+    api -->|"Snapshot and changed sections"| screen
 ```
 
-A visible board usually fetches live data about every 30 seconds in the background. The page stays open and updates its countdowns locally. Schedule-only boards can wait up to five minutes between requests. Hidden or offline tabs pause live polling and revalidate when they return. Screens do not need a page reload or a WebSocket connection.
+A visible board opens one same-origin WebSocket. Rust sends an initial board and updates only the sections that changed. The browser counts down locally and checks observation expiry even if the connection fails. A hidden or offline tab releases its subscription. On return it requests a fresh snapshot. Networks that block WebSockets use compressed HTTP updates with revision checks.
+
+GTFS archives and timetable databases stay on the server. The display receives its pinned stops, including those outside the map. Settings search nearby places on demand. The map requests versioned vector tiles for the current viewport. The service worker keeps the offline shell separate from live data and route tiles. See [delivery and transport security](docs/board-delivery.md) for wire formats, fallback behavior and deployment checks.
 
 The server checks each operator's timetable daily. A separate importer builds a candidate SQLite edition. After validation, the server switches editions atomically, so existing readers can finish and a failed import leaves the last usable edition available. The stop catalog and route shapes are versioned separately from the timetable. [Backend architecture and measured results](docs/railway-backend-spec.md)
 
@@ -111,7 +113,7 @@ The server checks each operator's timetable daily. A separate importer builds a 
 
 | If you are changing… | Start here |
 | --- | --- |
-| Display, settings, or map | [React components](src/components/), [app layout](src/App.tsx), [browser polling](src/lib/useBoard.ts) |
+| Display, settings, or map | [React components](src/components/), [app layout](src/App.tsx), [browser subscriptions](src/lib/useBoard.ts) |
 | A board request or response | [API contract](docs/implementation-contract.md), [Rust routes](server/src/api.rs), [browser schema validation](src/lib/schema.ts) |
 | Predictions or published departures | [CTA realtime adapter](server/src/gtfs_realtime.rs), [timetable queries](server/src/schedule.rs), [import and publication](server/src/schedule/) |
 | Stop locations or map lines | [Catalog refresh instructions](server/README.md#catalog-refresh), [route-shape importer](server/src/bin/import-routes.rs). Run `cargo run --manifest-path server/Cargo.toml --bin import-routes` to rebuild the bundled route geometry. |

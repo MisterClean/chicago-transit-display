@@ -4,6 +4,7 @@ import { createDemoBoard, demoCatalog } from './demo';
 import { loadConfig, serializeConfig, STORAGE_KEY } from './config';
 import type { BoardConfig, BoardQuery, BoardResponse, Catalog, DataMode, Provider } from './types';
 
+import { receiver, subscribe } from './delivery';
 import { sharedMobility, visibleConfig } from './features';
 
 const MODE_KEY = 'near-next:mode';
@@ -47,6 +48,8 @@ export function useBoard() {
   const [visible, setVisible] = useState(document.visibilityState !== 'hidden');
   const retryAt = useRef(0);
   const catalogVersion = useRef('');
+  const localized = useRef(false);
+  const nextSocket = useRef(0);
   const query = useMemo(() => toBoardQuery(config), [config]);
   const queryKey = JSON.stringify(query);
   // Map requests share the same departure snapshot. Toggling the map should
@@ -88,6 +91,19 @@ export function useBoard() {
     const controller = new AbortController();
     let failures = 0;
     let loadingPolls = 0;
+    let streaming = false;
+    let http = receiver(false);
+    const subscription = positions ? { ...query, include_positions: true } : query;
+    function publish(response: BoardResponse) {
+      if (disposed) return;
+      setBoard(response); setSnapshotQueryKey(queryKey); setProviders(response.providers); setError(null); setLoading(false);
+      failures = 0;
+      if (localized.current) {
+        catalogVersion.current = response.catalog_version;
+        setCatalog({ localized: true, version: response.catalog_version, coverage_note: '',
+          places: response.cards.flatMap(card => card.place ? [card.place] : []) });
+      } else if (response.catalog_version !== catalogVersion.current) catalogVersion.current = '';
+    }
     const poll = async () => {
       if (disposed) return;
       if (mode === 'demo') {
@@ -105,24 +121,45 @@ export function useBoard() {
       let next = 30000;
       try {
         if (!catalogVersion.current) {
-          const [capabilityData, catalogData] = await Promise.all([getJson('/api/v1/capabilities', request.signal), getJson('/api/v1/catalog', request.signal)]);
-          const capabilities = capabilitiesSchema.parse(capabilityData);
-          const currentCatalog = catalogSchema.parse(catalogData);
+          const capabilities = capabilitiesSchema.parse(await getJson('/api/v1/capabilities', request.signal));
           if (disposed) return;
+          localized.current = capabilities.delivery === 1;
           setProviders(capabilities.providers);
-          setCatalog(sharedMobility ? currentCatalog : {
-            ...currentCatalog, places: currentCatalog.places.filter(place => place.kind !== 'shared_station'),
-          });
-          catalogVersion.current = currentCatalog.version;
+          if (localized.current) {
+            catalogVersion.current = capabilities.catalog_version;
+            setCatalog({ localized: true, version: capabilities.catalog_version, coverage_note: '', places: [] });
+          } else {
+            // Existing deployments without local search still support the v1 catalog.
+            const current = catalogSchema.parse(await getJson('/api/v1/catalog', request.signal));
+            if (disposed) return;
+            setCatalog(sharedMobility ? current : { ...current, places: current.places.filter(p => p.kind !== 'shared_station') });
+            catalogVersion.current = current.version;
+          }
         }
-        const response = boardSchema.parse(await getJson('/api/v1/board/query', request.signal, positions ? { ...query, include_positions: true } : query));
+        if (localized.current && Date.now() >= nextSocket.current && typeof WebSocket !== 'undefined'
+          && typeof DecompressionStream !== 'undefined' && (location.protocol === 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname))) {
+          try {
+            subscribe(subscription, controller.signal, publish, () => {
+              if (disposed) return;
+              streaming = false;
+              nextSocket.current = Date.now() + 60000 + Math.random() * 30000;
+              http = receiver(false);
+              timer = setTimeout(poll, Math.random() * 1500);
+            });
+            streaming = true;
+            return;
+          } catch { nextSocket.current = Date.now() + 60000; }
+        }
+        const response = localized.current
+          ? http.receive(await getJson('/api/v1/board/updates', request.signal, { query: subscription, revisions: http.revisions }))
+          : boardSchema.parse(await getJson('/api/v1/board/query', request.signal, subscription));
         if (disposed) return;
-        setBoard(response); setSnapshotQueryKey(queryKey); setProviders(response.providers); setError(null); failures = 0;
-        if (response.catalog_version !== catalogVersion.current) catalogVersion.current = '';
+        publish(response);
         loadingPolls = response.cards.some(card => card.state === 'loading') ? loadingPolls + 1 : 0;
         next = Math.max(loadingPolls >= 3 ? 30000 : 5000, response.next_poll_after_s * 1000) * (1 + Math.random() * 0.1);
       } catch (err) {
         if (disposed) return;
+        http = receiver(false);
         failures++;
         setError(request.signal.aborted ? 'Board service timed out. Retrying automatically.' : err instanceof Error && !(err.name === 'ZodError' || err.name === 'SyntaxError') ? err.message : 'The board service returned invalid data. Retrying automatically.');
         // Retained snapshots keep their original timestamps and expire in the UI.
@@ -131,7 +168,7 @@ export function useBoard() {
         if (err instanceof RetryError && err.delay) retryAt.current = Date.now() + next;
       } finally {
         clearTimeout(timeout); controller.signal.removeEventListener('abort', cancel);
-        if (!disposed) { setLoading(false); timer = setTimeout(poll, next); }
+        if (!disposed && !streaming) { setLoading(false); timer = setTimeout(poll, next); }
       }
     };
     void poll();

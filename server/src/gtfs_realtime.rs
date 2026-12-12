@@ -452,6 +452,7 @@ pub(crate) async fn collect(state: AppState, key: String) {
                 }
             }
         };
+        state.updates.send_modify(|f| f.cta += 1);
         tokio::time::sleep_until(started + delay).await;
     }
 }

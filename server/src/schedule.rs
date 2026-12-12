@@ -81,7 +81,30 @@ struct Coverage {
     untimed: bool,
     frequency: bool,
 }
+// Timetable results depend on the edition, stop and filters, never on a
+// display's card ID. A replacement Feed automatically discards its cache.
+#[derive(Hash, PartialEq, Eq)]
+struct DepartureKey {
+    place: String,
+    route: Option<String>,
+    destination: Option<String>,
+    limit: usize,
+}
+struct Departures {
+    freshness: Freshness,
+    events: Vec<TransitEvent>,
+}
+impl Departures {
+    fn usable(&self, now: DateTime<Utc>) -> bool {
+        now >= self.freshness.fetched_at
+            && now < self.freshness.fetched_at + Duration::seconds(60)
+            && now < self.freshness.stale_at
+            && self.events.iter().all(|e| e.time.instant() >= now)
+    }
+}
+
 pub struct Feed {
+    recent: Mutex<HashMap<DepartureKey, Arc<Departures>>>,
     pub info: ScheduleInfo,
     places: HashMap<String, Coverage>,
     pub(crate) stop_places: HashMap<String, String>,
@@ -144,6 +167,7 @@ impl Feed {
             stop_places,
             readers,
             next: AtomicUsize::new(0),
+            recent: Default::default(),
         })
     }
     pub fn covers(&self, now: DateTime<Utc>) -> bool {
@@ -200,46 +224,78 @@ impl Feed {
             );
             return;
         };
-        let mut fresh = Freshness::new(now, None, 300, 1800);
-        fresh.expires_at = fresh.expires_at.min(self.info.valid_until);
-        fresh.stale_at = fresh.stale_at.min(fresh.expires_at);
-        let date = now.with_timezone(&Chicago).date_naive();
-        let result = self.reader(false, |db| {
-            let mut query = db.prepare_cached(include_str!("schedule/departures.sql"))?;
-            let params = named_params! {
-                ":first": (date - Duration::days(3)).to_string(), ":last": (date + Duration::days(1)).to_string(),
-                ":now": now.timestamp() + i64::from(now.timestamp_subsec_nanos() != 0), ":until": now.timestamp()+10800,
-                ":place": selection.place_id, ":route": selection.route, ":destination": selection.destination,
-                ":per_direction": i64::try_from(selection.limit.max(2))?
-            };
-            let rows = query.query_map(params, |row| {
-                let at: i64 = row.get(0)?;
-                let day: String = row.get(1)?;
-                let trip: String = row.get(2)?;
-                let seq: u32 = row.get(3)?;
-                Ok(TransitEvent {
-                    id: format!("schedule:{}:{trip}:{day}:{seq}:{at}", card.provider_id.name()),
-                    time: EventTime::Schedule(DateTime::from_timestamp(at, 0).ok_or(rusqlite::Error::IntegralValueOutOfRange(0, at))?),
-                    route: row.get(4)?,
-                    destination: row.get(5)?,
-                    color: row.get(6)?,
-                    status: "normal",
-                    approaching: false,
-                    event_kind: EventKind::Departure,
-                    freshness: fresh.clone(),
-                })
-            })?;
-            Ok(rows.collect::<Result<_, _>>()?)
-        });
-        let Ok(events) = result else {
-            card.set(
-                CardState::Unavailable,
-                "Published timetable temporarily unavailable.",
-            );
-            return;
+        let key = DepartureKey {
+            place: selection.place_id.clone(),
+            route: selection.route.clone(),
+            destination: selection.destination.clone(),
+            limit: selection.limit,
         };
-        card.events = events;
-        card.freshness = Some(fresh);
+        let cached = self
+            .recent
+            .lock()
+            .ok()
+            .and_then(|cache| cache.get(&key).filter(|v| v.usable(now)).cloned());
+        if let Some(cached) = cached {
+            card.events.clone_from(&cached.events);
+            card.freshness = Some(cached.freshness.clone());
+        } else {
+            let mut fresh = Freshness::new(now, None, 300, 1800);
+            fresh.expires_at = fresh.expires_at.min(self.info.valid_until);
+            fresh.stale_at = fresh.stale_at.min(fresh.expires_at);
+            let date = now.with_timezone(&Chicago).date_naive();
+            let result = self.reader(false, |db| {
+                let mut query = db.prepare_cached(include_str!("schedule/departures.sql"))?;
+                let params = named_params! {
+                    ":first": (date - Duration::days(3)).to_string(), ":last": (date + Duration::days(1)).to_string(),
+                    ":now": now.timestamp() + i64::from(now.timestamp_subsec_nanos() != 0), ":until": now.timestamp()+10800,
+                    ":place": selection.place_id, ":route": selection.route, ":destination": selection.destination,
+                    ":per_direction": i64::try_from(selection.limit.max(2))?
+                };
+                let rows = query.query_map(params, |row| {
+                    let at: i64 = row.get(0)?;
+                    let day: String = row.get(1)?;
+                    let trip: String = row.get(2)?;
+                    let seq: u32 = row.get(3)?;
+                    Ok(TransitEvent {
+                        id: format!("schedule:{}:{trip}:{day}:{seq}:{at}", card.provider_id.name()),
+                        time: EventTime::Schedule(DateTime::from_timestamp(at, 0).ok_or(rusqlite::Error::IntegralValueOutOfRange(0, at))?),
+                        route: row.get(4)?,
+                        destination: row.get(5)?,
+                        color: row.get(6)?,
+                        status: "normal",
+                        approaching: false,
+                        event_kind: EventKind::Departure,
+                        freshness: fresh.clone(),
+                    })
+                })?;
+                Ok(rows.collect::<Result<_, _>>()?)
+            });
+            let Ok(events) = result else {
+                card.set(
+                    CardState::Unavailable,
+                    "Published timetable temporarily unavailable.",
+                );
+                return;
+            };
+            card.events = events;
+            if card.events.len() <= 24
+                && let Ok(mut cache) = self.recent.lock()
+            {
+                if cache.len() >= 128 {
+                    cache.retain(|_, v| v.usable(now));
+                }
+                if cache.len() < 128 {
+                    cache.insert(
+                        key,
+                        Arc::new(Departures {
+                            freshness: fresh.clone(),
+                            events: card.events.clone(),
+                        }),
+                    );
+                }
+            }
+            card.freshness = Some(fresh);
+        }
         if card.events.is_empty() {
             card.set(
                 CardState::Empty,

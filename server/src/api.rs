@@ -37,6 +37,11 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
     let api = Router::new()
         .route("/v1/capabilities", get(capabilities))
         .route("/v1/catalog", get(catalog))
+        .route("/v1/nearby", post(crate::nearby::search))
+        .route("/v1/routes", get(crate::tiles::manifest))
+        .route("/v1/tiles/{version}/{z}/{x}/{y}", get(crate::tiles::tile))
+        .route("/v1/board/updates", post(crate::delivery::poll))
+        .route("/v1/board/stream", get(crate::delivery::stream))
         .route("/v1/board/query", post(board))
         .route("/v1/geocode", post(geocode))
         .fallback(not_found);
@@ -71,6 +76,7 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
     let csp=HeaderValue::from_str(&format!("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: {maps}; connect-src 'self' blob: {maps}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")).expect("validated HTTPS origins");
     let admission = Arc::new(Admission::new());
     router
+        .layer(axum::Extension(crate::delivery::Connections::new()))
         .layer(middleware::from_fn_with_state(admission, admit))
         .layer(tower_http::timeout::TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
@@ -97,7 +103,7 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
             HeaderValue::from_static("no-store"),
         ))
 }
-fn error(status: StatusCode, message: &str) -> Response {
+pub(crate) fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({"error":message}))).into_response()
 }
 async fn not_found() -> Response {
@@ -106,7 +112,7 @@ async fn not_found() -> Response {
 async fn capabilities(State(state): State<AppState>) -> Json<Value> {
     let cache = state.cache.read().await;
     Json(
-        json!({"schema_version":1,"catalog_version":cache.catalog.data.version,"providers":state.providers(&cache, Utc::now()),"geocoding":state.settings.geocodio_key.is_some() && state.settings.geocode_budget>0,"limits":{"max_cards":MAX_CARDS,"max_radius_m":2000}}),
+        json!({"schema_version":1,"delivery":1,"catalog_version":cache.catalog.data.version,"providers":state.providers(&cache, Utc::now()),"geocoding":state.settings.geocodio_key.is_some() && state.settings.geocode_budget>0,"limits":{"max_cards":MAX_CARDS,"max_radius_m":2000}}),
     )
 }
 async fn catalog(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -136,11 +142,23 @@ async fn places(state: &AppState, version: Option<&str>, headers: &HeaderMap) ->
     let mut res = if matches {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
-        (
-            [(header::CONTENT_TYPE, "application/json")],
-            p.bytes.clone(),
-        )
-            .into_response()
+        // Only legacy clients need the serialized citywide catalog.
+        let bytes = p
+            .bytes
+            .get_or_try_init(|| async {
+                let catalog = p.clone();
+                tokio::task::spawn_blocking(move || {
+                    serde_json::to_vec(&catalog.data).map(axum::body::Bytes::from)
+                })
+                .await
+                .map_err(|_| ())?
+                .map_err(|_| ())
+            })
+            .await;
+        let Ok(bytes) = bytes else {
+            return error(StatusCode::SERVICE_UNAVAILABLE, "Catalog unavailable.");
+        };
+        ([(header::CONTENT_TYPE, "application/json")], bytes.clone()).into_response()
     };
     res.headers_mut()
         .insert(header::ETAG, tag.parse().expect("catalog digest is ASCII"));
@@ -238,7 +256,7 @@ async fn geocode(
         Err(feed_error) => error(StatusCode::BAD_GATEWAY, feed_error.message),
     }
 }
-fn retry(code: StatusCode, msg: &str, seconds: u64) -> Response {
+pub(crate) fn retry(code: StatusCode, msg: &str, seconds: u64) -> Response {
     let mut r = error(code, msg);
     r.headers_mut().insert(header::RETRY_AFTER, seconds.into());
     r
@@ -301,6 +319,10 @@ async fn admit(State(a): State<Arc<Admission>>, req: Request, next: Next) -> Res
     } else {
         peer
     };
+    let mut req = req;
+    if let Some(addr) = ip {
+        req.extensions_mut().insert(crate::delivery::Peer(addr));
+    }
     if !a.allow(ip) {
         return retry(StatusCode::TOO_MANY_REQUESTS, "Request budget reached.", 60);
     }
@@ -318,6 +340,14 @@ async fn response_headers(req: Request, next: Next) -> Response {
     let mut r = next.run(req).await;
     let ok = r.status().is_success();
     let h = r.headers_mut();
+    h.insert(
+        header::STRICT_TRANSPORT_SECURITY,
+        HeaderValue::from_static("max-age=31536000"),
+    );
+    h.insert(
+        "cross-origin-resource-policy",
+        HeaderValue::from_static("same-origin"),
+    );
     if public && ok {
         h.insert(
             CACHE_CONTROL,

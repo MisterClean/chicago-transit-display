@@ -204,3 +204,27 @@ it('keeps a server retry deadline through manual refresh', async () => {
   expect(attempts).toBe(2);
   expect(current.board).not.toBeNull();
 });
+
+it('uses the compact HTTP fallback without fetching the regional catalog', async () => {
+  vi.stubGlobal('WebSocket', undefined);
+  const snapshot = createDemoBoard(defaultConfig);
+  const requests: { query: unknown; revisions: string[] }[] = [];
+  const revisions = Array(snapshot.cards.length + 2).fill('a'.repeat(32));
+  const fetchMock = vi.fn(async (url: string, options: RequestInit) => {
+    if (url.endsWith('capabilities')) return respond({ ...capabilities(), delivery: 1 });
+    expect(url).toBe('/api/v1/board/updates');
+    requests.push(JSON.parse(options.body as string));
+    const frame = { seq: 0, revisions, server_time: snapshot.server_time, next_poll_after_s: 30 };
+    return respond(requests.length === 1 ? { ...frame, metadata: snapshot, positions: snapshot.transit_positions ?? null, cards: snapshot.cards }
+      : { ...frame, cards: snapshot.cards.map(() => null) });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  await act(async () => root.render(<Harness />));
+  expect(current.board?.cards).toEqual(snapshot.cards);
+  expect(current.catalog.localized).toBe(true);
+  expect(requests[0].revisions).toEqual([]);
+  await act(async () => { await vi.advanceTimersByTimeAsync(34_000); });
+  expect(requests[1].revisions).toEqual(revisions);
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(current.board?.cards).toEqual(snapshot.cards);
+});

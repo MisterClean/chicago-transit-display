@@ -6,6 +6,9 @@ pub mod service;
 pub mod transport;
 
 pub mod api;
+mod delivery;
+mod nearby;
+mod tiles;
 
 pub mod quota;
 pub mod schedule;
