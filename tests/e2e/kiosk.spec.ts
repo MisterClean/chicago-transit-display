@@ -18,7 +18,7 @@ for (const viewport of [{ width: 1920, height: 1080 }, { width: 1080, height: 19
       }
       if (card.vehicles.length) {
         const first = card.vehicles[0];
-        card.vehicles = Array.from({ length: 5 }, (_, index) => ({ ...first, id: `fixture-vehicle-${index}`, distance_m: 120 + index * 20, location_label: `Fixture location ${index + 1}` }));
+        card.vehicles = Array.from({ length: 5 }, (_, index) => ({ ...first, id: `${card.id}-fixture-vehicle-${index}`, distance_m: 120 + index * 20, location_label: `Fixture location ${index + 1}` }));
       }
     }
     await page.addInitScript(value => {
@@ -50,7 +50,7 @@ for (const viewport of [{ width: 1920, height: 1080 }, { width: 1080, height: 19
             scroll: element.scrollHeight,
             client: element.clientHeight,
             bottom: bounds.bottom,
-            sizes: [...element.querySelectorAll('.arrival-destination strong, .vehicle-info strong')].map(label => Number.parseFloat(getComputedStyle(label).fontSize)),
+            sizes: [...element.querySelectorAll('.arrival-destination strong, .ride-distance')].map(label => Number.parseFloat(getComputedStyle(label).fontSize)),
           };
         }),
       }));
@@ -64,6 +64,6 @@ for (const viewport of [{ width: 1920, height: 1080 }, { width: 1080, height: 19
       }
       if (index < pageCount - 1) await page.getByRole('button', { name: 'Next board page' }).click();
     }
-    expect(seen.size).toBe(5);
+    expect(seen.size).toBe(6);
   });
 }

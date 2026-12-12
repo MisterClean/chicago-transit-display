@@ -62,7 +62,7 @@ export default function LocationSettings({ config, catalog, providers, mode, dra
       if (!validOrigin(position.coords.latitude, position.coords.longitude)) { announce('Your location is outside the Chicago service area. Choose a Chicago entrance with the map or coordinates.', true); return; }
       setAccuracy(Math.round(position.coords.accuracy));
       draft.setOrigin({ lat: position.coords.latitude, lon: position.coords.longitude }, true);
-      announce(`Location found with approximately ${Math.round(position.coords.accuracy)} m accuracy. Adjust the pin, then apply your location.`);
+      announce(`Location found with approximately ${formatDistance(position.coords.accuracy, config.preferences.distance_unit)} accuracy. Adjust the pin, then apply your location.`);
     }, error => {
       if (!mounted.current) return;
       setLocating(false); announce(error.code === 1 ? 'Location permission was declined. You can still place a pin or enter coordinates.' : 'Couldn’t find your location. Try a map pin or coordinates.', true);
@@ -74,7 +74,7 @@ export default function LocationSettings({ config, catalog, providers, mode, dra
     <div className="location-alternatives"><button className="secondary-button" onClick={useLocation} disabled={locating}><LocateFixed size={17} />{locating ? 'Finding your location…' : 'Use my location'}</button><span>{draft.dirty ? 'Preview · not applied yet' : 'Your saved location'}</span></div>
     <div className="location-name"><label className="stacked-label">Location name<input value={draft.name} maxLength={80} onChange={event => draft.setName(event.target.value)} placeholder="Your neighborhood or corner" /></label>{draft.name !== draft.suggestedName && draft.suggestedName !== 'My neighborhood' && <button className="text-button" onClick={() => draft.setName(draft.suggestedName)}>Use nearby name: {draft.suggestedName}</button>}</div>
     <fieldset className="location-stops"><legend>Stops for this location</legend><p className="field-hint">Moving the pin selects nearby stops and stations by default. Nearby vehicle searches always follow your pin.</p>
-      {distantStops > 0 && <p className="location-distance-note">{distantStops} of your pinned stops {distantStops === 1 ? 'is' : 'are'} more than 2 km from this pin.</p>}
+      {distantStops > 0 && <p className="location-distance-note">{distantStops} of your pinned stops {distantStops === 1 ? 'is' : 'are'} more than {formatDistance(2000, config.preferences.distance_unit)} from this pin.</p>}
       <div className="location-stop-choices">
         <label><input type="radio" name="location-stops" checked={!draft.replaceStops} onChange={() => draft.setReplaceStops(false)} /><span>Keep my pinned stops<small>{config.selections.length} stops · update their distances</small></span></label>
         <label><input type="radio" name="location-stops" checked={draft.replaceStops} disabled={draft.noNearbyStops} onChange={() => draft.setReplaceStops(true)} /><span>Replace with nearby stops<small>Review the suggestions below</small></span></label>
@@ -84,7 +84,7 @@ export default function LocationSettings({ config, catalog, providers, mode, dra
           const provider = providers.find(item => item.id === place.provider_id);
           return <label className="location-preview-stop" key={place.id}>
             {draft.replaceStops ? <input type="checkbox" checked={draft.chosen.some(item => item.id === place.id)} onChange={() => draft.toggleStop(place.id)} aria-label={`Include ${place.name}${place.direction ? ` ${place.direction}` : ''}`} /> : <MapPin size={17} aria-hidden="true" />}
-            <span><strong>{place.name}</strong><small><OperatorLabel provider={place.provider_id} />{place.direction && ` · ${place.direction}`}{place.routes.length > 0 && ` · ${place.routes.join(', ')}`}{mode === 'live' && provider && provider.connection_state !== 'enabled' && ' · Data unavailable'}</small></span><span className="place-distance">{formatDistance(place.distance)}</span>
+            <span><strong>{place.name}</strong><small><OperatorLabel provider={place.provider_id} />{place.direction && ` · ${place.direction}`}{place.routes.length > 0 && ` · ${place.routes.join(', ')}`}{mode === 'live' && provider && provider.connection_state !== 'enabled' && ' · Data unavailable'}</small></span><span className="place-distance">{formatDistance(place.distance, config.preferences.distance_unit)}</span>
           </label>;
         })}
         {!draft.suggestions.length && <p className="field-hint">{mode === 'demo' ? 'No sample stops near this pin. Live mode has the full Chicago catalog.' : catalog.version ? 'No stops found nearby. You can keep your pinned stops and search a wider area in Connections.' : 'Waiting for the live stop catalog. You can still apply your pin and keep your stops.'}</p>}
@@ -99,6 +99,6 @@ export default function LocationSettings({ config, catalog, providers, mode, dra
       <form onSubmit={event => void searchAddress(event)} className="address-form"><label htmlFor="board-address">Find a Chicago address</label><div className="input-action"><span className="input-icon"><Search size={18} /></span><input id="board-address" value={address} onChange={event => setAddress(event.target.value)} placeholder="Street address, Chicago, IL" maxLength={200} /><button className="primary-button" type="submit" disabled={searching || !address.trim()}>{searching ? 'Searching…' : 'Find address'}</button></div><p className="field-hint">Searching sends the address you submit to Geocodio when connected. Enter an address only, without names or other personal details.</p></form>
       {candidates.length > 0 && <div className="address-candidates" aria-label="Address results">{candidates.map((candidate, index) => <button key={`${candidate.lat}-${candidate.lon}-${index}`} onClick={() => { draft.setOrigin(candidate, true); setCandidates([]); }}><MapPin size={17} /><span>{candidate.label}</span><ChevronRight size={17} /></button>)}</div>}
     </details>
-    <p className="field-hint">{accuracy !== null && `GPS accuracy: approximately ${accuracy} m. `}Distances are straight-line estimates. Your pin and location name are saved only when you apply. Address searches are not saved.</p>
+    <p className="field-hint">{accuracy !== null && `GPS accuracy: approximately ${formatDistance(accuracy, config.preferences.distance_unit)}. `}Distances are straight-line estimates. Your pin and location name are saved only when you apply. Address searches are not saved.</p>
   </div>;
 }

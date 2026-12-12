@@ -1,3 +1,4 @@
+import { displayViews } from './types';
 import { z } from 'zod';
 
 export const originSchema = z.object({ lat: z.number().min(41.6).max(42.1), lon: z.number().min(-88).max(-87.45) });
@@ -9,7 +10,7 @@ export const configSchema = z.object({
   version: z.literal(1), label: z.string().max(80), origin: originSchema,
   selections: z.array(z.object({ id, place_id: id, route: filter.optional(), destination: filter.optional(), limit })).max(12),
   vehicle_rules: z.array(z.object({ id, provider_id: z.literal('divvy'), type: z.enum(['electric', 'scooter']), radius_m: z.number().int().min(100).max(2000), limit })).max(3),
-  preferences: z.object({ theme: z.enum(['dark', 'light']), time_format: z.enum(['12h', '24h']), show_map: z.boolean(), show_alerts: z.boolean(), text_scale: z.number().min(0.85).max(1.5), orientation: z.enum(['auto', 'landscape', 'portrait']) }),
+  preferences: z.object({ distance_unit: z.enum(['imperial', 'metric']).optional(), view: z.enum(displayViews).optional(), theme: z.enum(['dark', 'light']), time_format: z.enum(['12h', '24h']), show_map: z.boolean(), show_alerts: z.boolean(), text_scale: z.number().min(0.85).max(1.5), orientation: z.enum(['auto', 'landscape', 'portrait']) }),
 }).superRefine((value, ctx) => {
   const ids = [...value.selections, ...value.vehicle_rules].map(item => item.id);
   if (ids.length > 12) ctx.addIssue({ code: 'custom', message: 'A board can contain at most 12 cards.' });

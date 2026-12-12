@@ -22,7 +22,9 @@ async fn request(path: &str, body: Option<Value>) -> (StatusCode, Value) {
         builder.body(Body::empty()).unwrap()
     };
     let response = app.oneshot(request).await.unwrap();
-    assert_eq!(response.headers()["cache-control"], "no-store");
+    if path != "/api/v1/catalog" {
+        assert_eq!(response.headers()["cache-control"], "no-store");
+    }
     let status = response.status();
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     (status, serde_json::from_slice(&bytes).unwrap())
@@ -171,4 +173,78 @@ async fn static_spa_route_serves_index_but_unknown_api_keeps_json_404() {
             .contains("application/json")
     );
     std::fs::remove_dir_all(path).unwrap();
+}
+
+#[tokio::test]
+async fn both_catalog_routes_revalidate_and_exhausted_board_slots_offer_a_retry() {
+    let state = AppState::new(Settings::default()).unwrap();
+    let app = router(state.clone(), None);
+    let tag = app
+        .clone()
+        .oneshot(Request::get("/api/v1/catalog").body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+        .headers()["etag"]
+        .clone();
+    let version = state.cache.read().await.catalog.data.version.clone();
+    for path in [
+        "/api/v1/catalog".to_owned(),
+        format!("/catalog/{version}/places.json"),
+    ] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::get(path)
+                    .header("if-none-match", &tag)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_MODIFIED);
+        assert!(
+            res.headers()["vary"]
+                .to_str()
+                .unwrap()
+                .contains("Accept-Encoding")
+        );
+        assert!(
+            res.into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .is_empty()
+        );
+    }
+    let _busy = state.slots.acquire_many(4).await.unwrap();
+    let response = app
+        .oneshot(
+            Request::post("/api/v1/board/query")
+                .header("content-type", "application/json")
+                .body(Body::from(query().to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(response.headers().contains_key("retry-after"));
+}
+
+#[tokio::test]
+async fn quota_is_shared_across_connections_and_survives_restart() {
+    use near_and_next_server::quota::reserve;
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().to_owned();
+    let (a, b) = tokio::join!(
+        reserve(dir.clone(), "cta", 1, 0),
+        reserve(dir.clone(), "cta", 1, 0)
+    );
+    let mut waits = [a.unwrap(), b.unwrap()];
+    waits.sort();
+    assert_eq!(waits[0], 0);
+    assert!(waits[1] > 86000);
+    assert!(reserve(dir.clone(), "cta", 1, 0).await.unwrap() > 86000);
+    assert!(reserve(dir.clone(), "geocode", 0, 0).await.unwrap() > 0);
+    assert_eq!(reserve(dir, "geocode", 1, 0).await.unwrap(), 0);
 }

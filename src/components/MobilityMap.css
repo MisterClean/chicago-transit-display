@@ -16,7 +16,6 @@
 .map-departure { display: flex; flex-direction: column; gap: 2px; }.map-destination { color: var(--map-muted); font-size: 12px; }.map-destination b { color: var(--map-text); font-weight: 600; }.map-times { display: flex; gap: 12px; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }.map-departure small, .map-sample-label { color: var(--map-muted); font-size: 11px; }
 .map-bike-counts { display: flex; gap: 12px; flex-wrap: wrap; }.map-bike-counts > span { display: flex; align-items: center; gap: 3px; }.map-bike-counts b { font-size: 16px; font-variant-numeric: tabular-nums; }.map-data-status { color: var(--map-muted); font-size: 12px; }
 .compact-label { min-height: 44px; padding: 8px; }
-.map-vehicle { position: absolute; z-index: 5; transform: translate(-50%, -50%); display: flex; align-items: center; justify-content: center; background: #46c7e7; border: 2px solid #123343; color: #123343; width: 30px; height: 30px; border-radius: 50%; box-shadow: 0 2px 6px #0003; pointer-events: none; }.map-vehicle > span { position: absolute; bottom: -4px; right: -4px; display: grid; place-items: center; width: 14px; height: 14px; background: #fff; border-radius: 50%; color: #123343; font-size: 10px; }
 .map-origin { position: absolute; z-index: 3; transform: translate(-50%, -50%); width: 15px; height: 15px; border-radius: 50%; border: 3px solid #fff; background: #2766ae; box-shadow: 0 0 0 6px #2766ae44; pointer-events: none; }
 .map-navigation { position: absolute; inset-inline-end: 12px; bottom: 54px; z-index: 6; display: flex; flex-direction: column; gap: 4px; }.map-navigation button { display: grid; place-items: center; min-width: 40px; min-height: 40px; border: 1px solid var(--map-border); border-radius: 4px; background: var(--map-surface); color: var(--map-text); }
 .map-selected-detail { position: absolute; inset-inline: 12px; bottom: 52px; z-index: 8; background: var(--map-surface); color: var(--map-text); border: 1px solid var(--map-border); border-radius: 6px; padding: 14px; box-shadow: 0 5px 20px #0004; max-height: 65%; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }.map-selected-detail header { display: flex; align-items: center; gap: 8px; }.map-selected-detail header strong { flex: 1; font-size: 14px; }.map-selected-detail header button { display: grid; place-items: center; min-height: 40px; min-width: 40px; background: transparent; border: 1px solid var(--map-border); border-radius: 4px; }
@@ -27,3 +26,31 @@
 
 .metra-map-notice { flex-basis: 100%; }
 .map-attribution { max-width: 100%; }
+
+.map-stop-label { padding: 7px; justify-content: center; min-height: 44px; }
+.map-stop-heading { width: 100%; }
+.map-route { flex-shrink: 0; font-weight: 730; background: var(--line); color: var(--ink); border-radius: 3px; padding: .4em; min-width: 2.4em; text-align: center; }
+.compact-label { padding: 0; }
+.compact-label .map-route { width: 100%; padding: .7em 0; font-size: 11px; overflow: hidden; }
+.map-bottom-note { bottom: 73px; }
+.map-navigation { bottom: 76px; }
+.map-origin { background: #101215; border-color: var(--yellow); box-shadow: 0 0 0 7px #ffda443b; }
+
+.map-vehicle.ride-code { position: absolute; z-index: 5; border: 1.5px solid #142429; width: 38px; height: 28px; font-size: 15px; box-shadow: 0 1px 4px #0003; }
+.map-key { position: absolute; top: 12px; right: 12px; z-index: 4; display: flex; align-items: center; gap: 8px; color: var(--map-text); background: var(--map-surface); font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 4px; }
+.map-key i { background: #101215; border: 3px solid var(--yellow); border-radius: 100%; width: 14px; height: 14px; }
+.map-key b { border-left: 1px solid var(--map-border); padding-left: 8px; }
+.compact-map .map-stop-label { padding: 3px; min-height: 34px; }
+.compact-map .map-stop-heading { gap: 5px; justify-content: center; }
+.compact-map .map-stop-heading strong { font-size: 12px; }
+.compact-map .map-route { padding: .35em .4em; font-size: 12px; }
+.compact-map .map-route:only-child { width: 100%; }
+.map-leaders line { stroke: var(--map-text); stroke-width: 1.4; }
+.mobility-map-container { container-type: inline-size; }
+@container (max-width: 480px) {
+  .map-key { display: none; }
+  .map-layer-controls button { padding: 6px; }
+}
+
+.compact-map .map-stop-label.compact-label { padding: 0; height: 28px; min-height: 0; }
+.compact-map .compact-label .map-route { white-space: nowrap; padding: .25em 0; font-size: 11px; }

@@ -152,3 +152,37 @@ describe('board requests and recovery', () => {
     expect(requests[2]).toMatchObject({ origin: { lat: 41.95, lon: -87.68 } });
   });
 });
+
+it('pauses hidden displays and revalidates once when visible', async () => {
+  let visibility = 'visible';
+  vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility as DocumentVisibilityState);
+  const fetchMock = vi.fn(async (url: string) => respond(url.endsWith('catalog') ? demoCatalog : url.endsWith('capabilities') ? capabilities() : createDemoBoard(defaultConfig)));
+  vi.stubGlobal('fetch', fetchMock);
+  await act(async () => root.render(<Harness />));
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  visibility = 'hidden';
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  await act(async () => { await vi.advanceTimersByTimeAsync(180_000); });
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  visibility = 'visible';
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  expect(fetchMock).toHaveBeenCalledTimes(4);
+});
+
+it('keeps a server retry deadline through manual refresh', async () => {
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  let attempts = 0;
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.endsWith('catalog')) return respond(demoCatalog);
+    if (url.endsWith('capabilities')) return respond(capabilities());
+    attempts++;
+    return attempts === 1 ? new Response(null, {status: 429, headers: {'Retry-After': '90'}}) : respond(createDemoBoard(defaultConfig));
+  }));
+  await act(async () => root.render(<Harness />));
+  await act(async () => current.refresh());
+  await act(async () => { await vi.advanceTimersByTimeAsync(89_999); });
+  expect(attempts).toBe(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(attempts).toBe(2);
+  expect(current.board).not.toBeNull();
+});

@@ -21,6 +21,8 @@ test('keyboard setup and saved display preferences survive reload', async ({ pag
   await page.keyboard.press('ArrowRight');
   await expect(page.getByRole('tab', { name: 'Display', exact: true })).toHaveAttribute('aria-selected', 'true');
   await page.getByLabel('Display label').fill('Test lobby');
+  await expect(page.getByRole('button', { name: 'Imperial' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Metric', exact: true }).click();
   await page.getByRole('button', { name: 'Light', exact: true }).click();
   await page.getByRole('button', { name: '24 hour', exact: true }).click();
   await page.getByRole('switch', { name: 'Show neighborhood map' }).click();
@@ -29,6 +31,7 @@ test('keyboard setup and saved display preferences survive reload', async ({ pag
   await expect(page.getByRole('button', { name: 'Customize', exact: true })).toBeFocused();
   await page.reload();
   await expect(page.locator('.intro-copy h1')).toContainText('Test lobby');
+  await expect(page.locator('.ride-distance').first()).toHaveText(/^\d+ m$/);
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await expect(page.getByRole('complementary', { name: 'Map of selected stops and vehicles' })).toHaveCount(0);
   await expect(page.locator('.board-clock time')).not.toContainText(/AM|PM/);
@@ -76,7 +79,7 @@ test('exports settings and opens a private-label-free independent link with the 
   await sharedPage.goto(link);
   await expect(sharedPage.getByLabel('Data mode')).toHaveValue('demo');
   await expect(sharedPage.locator('.intro-copy h1')).not.toContainText('Private test label');
-  await expect(sharedPage.locator('.mobility-card')).toHaveCount(5);
+  await expect(sharedPage.locator('.mobility-card')).toHaveCount(6);
   await sharedPage.getByRole('button', { name: 'Customize', exact: true }).click();
   await sharedPage.getByRole('tab', { name: 'Display', exact: true }).click();
   await sharedPage.getByLabel('Display label').fill('Independent board');
@@ -101,5 +104,5 @@ test('imports a saved file and rejects invalid imports without erasing the board
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   await page.reload();
   await expect(page.locator('.intro-copy h1')).toContainText('Imported lobby');
-  await expect(page.locator('.mobility-card')).toHaveCount(5);
+  await expect(page.locator('.mobility-card')).toHaveCount(6);
 });

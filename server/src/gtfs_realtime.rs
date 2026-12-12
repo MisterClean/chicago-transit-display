@@ -1,5 +1,8 @@
 use crate::{
-    domain::{CtaSnapshot, Freshness, TransitEvent, route_color, route_name},
+    domain::{
+        CtaSnapshot, EventKind, EventTime, Freshness, ProviderId, TransitEvent, route_color,
+        route_name,
+    },
     schedule::Feed,
     service::AppState,
     transport::{self, FeedError},
@@ -9,17 +12,36 @@ use prost::Message;
 use reqwest::Url;
 use std::{collections::HashMap, time::Duration};
 
-pub(crate) const PROVIDERS: [&str; 2] = ["cta_bus", "cta_rail"];
+pub(crate) const PROVIDERS: [ProviderId; 2] = [ProviderId::CtaBus, ProviderId::CtaRail];
 const REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 
 // The fields used from the official GTFS Realtime protobuf schema. Prost skips
 // unneeded fields, including vehicle positions, alerts, and extensions.
-#[derive(Clone, Message)]
-struct FeedMessage {
-    #[prost(message, optional, tag = "1")]
-    header: Option<FeedHeader>,
-    #[prost(message, repeated, tag = "2")]
-    entity: Vec<FeedEntity>,
+// Read only the outer framing first. Each entity is decoded and dropped separately.
+fn envelope(mut bytes: &[u8]) -> Result<(FeedHeader, Vec<&[u8]>), FeedError> {
+    use prost::encoding::{WireType, decode_key, skip_field};
+    let invalid = |_| FeedError::invalid();
+    let mut header = None;
+    let mut entities = Vec::new();
+    while !bytes.is_empty() {
+        let (tag, wire) = decode_key(&mut bytes).map_err(invalid)?;
+        if !matches!(tag, 1 | 2) {
+            skip_field(wire, tag, &mut bytes, Default::default()).map_err(invalid)?;
+            continue;
+        }
+        let size = prost::decode_length_delimiter(&mut bytes).map_err(invalid)?;
+        if wire != WireType::LengthDelimited || size > 131072 || size > bytes.len() {
+            return Err(FeedError::invalid());
+        }
+        let (field, rest) = bytes.split_at(size);
+        bytes = rest;
+        match tag {
+            1 if header.is_none() => header = Some(FeedHeader::decode(field).map_err(invalid)?),
+            2 if entities.len() < 32768 => entities.push(field),
+            _ => return Err(FeedError::invalid()),
+        }
+    }
+    Ok((header.ok_or_else(FeedError::invalid)?, entities))
 }
 
 #[derive(Clone, Message)]
@@ -62,6 +84,10 @@ struct TripProperties {
 
 #[derive(Clone, Message)]
 struct TripDescriptor {
+    #[prost(string, tag = "3")]
+    start_date: String,
+    #[prost(string, tag = "2")]
+    start_time: String,
     #[prost(string, tag = "1")]
     trip_id: String,
     #[prost(int32, tag = "4")]
@@ -92,12 +118,14 @@ struct StopTimeProperties {
     assigned_stop_id: String,
     #[prost(string, tag = "2")]
     stop_headsign: String,
-    #[prost(int32, tag = "3")]
-    pickup_type: i32,
+    #[prost(int32, optional, tag = "3")]
+    pickup_type: Option<i32>,
 }
 
 #[derive(Clone, Message)]
 struct StopTimeEvent {
+    #[prost(int32, optional, tag = "1")]
+    delay: Option<i32>,
     #[prost(int64, optional, tag = "2")]
     time: Option<i64>,
 }
@@ -107,359 +135,309 @@ fn observation_time(timestamp: u64, now: DateTime<Utc>) -> Option<DateTime<Utc>>
     (timestamp != 0 && time <= now + ChronoDuration::seconds(30)).then_some(time)
 }
 
-fn snapshot(
+pub fn snapshot(
     bytes: &[u8],
     schedule: Option<&Feed>,
     now: DateTime<Utc>,
 ) -> Result<CtaSnapshot, FeedError> {
-    let feed = FeedMessage::decode(bytes).map_err(|_| FeedError::invalid())?;
-    let header = feed.header.ok_or_else(FeedError::invalid)?;
-    if header.version != "2.0" || header.incrementality != 0 {
+    let (header, entities) = envelope(bytes)?;
+    let observed = observation_time(header.timestamp, now).ok_or_else(FeedError::invalid)?;
+    if header.version != "2.0"
+        || header.incrementality != 0
+        || now - observed >= ChronoDuration::seconds(180)
+    {
         return Err(FeedError::invalid());
     }
-    let observed = observation_time(header.timestamp, now).ok_or_else(FeedError::invalid)?;
-    let freshness = Freshness::new(now, Some(observed), 90, 180);
-    if freshness.expires_at <= now {
-        return Err(FeedError {
-            message: "CTA returned an expired Trip Updates feed.",
-            retry_after_s: None,
-        });
-    }
+    let decode = |db: Option<&rusqlite::Connection>| {
+        let mut stops = HashMap::<String, Vec<TransitEvent>>::new();
+        let mut visited = 0usize;
+        let mut unmatched = 0usize;
+        let mut accepted = 0usize;
+        let mut missing_times = 0;
+        let mut unsupported = 0;
+        let mut ambiguous = 0;
+        for wire in entities {
+            let entity = FeedEntity::decode(wire)?;
 
-    let mut snapshot = CtaSnapshot {
-        freshness,
-        rail_mapped: schedule.is_some_and(|feed| !feed.rail_platforms.is_empty()),
-        stops: HashMap::new(),
-    };
-    let trips: HashMap<_, _> = schedule
-        .into_iter()
-        .flat_map(|feed| feed.trips.iter().enumerate())
-        .map(|(index, trip)| (trip.id.as_str(), index))
-        .collect();
-
-    for entity in feed.entity {
-        let Some(update) = entity.trip_update.filter(|_| !entity.is_deleted) else {
-            continue;
-        };
-        let Some(trip) = update.trip else {
-            continue;
-        };
-        // Accept active relationships. Canceled and deleted trips cannot board.
-        if entity.id.is_empty()
-            || entity.id.len() > 120
-            || !matches!(trip.schedule_relationship, 0..=2 | 5 | 6 | 8)
-        {
-            continue;
-        }
-        let source = match update.timestamp {
-            Some(timestamp) => {
-                let Some(time) = observation_time(timestamp, now) else {
+            let Some(update) = entity
+                .trip_update
+                .filter(|_| !entity.is_deleted && valid_label(&entity.id))
+            else {
+                continue;
+            };
+            let Some(trip) = update
+                .trip
+                .filter(|t| matches!(t.schedule_relationship, 0..=2 | 5 | 6 | 8))
+            else {
+                unsupported += 1;
+                continue;
+            };
+            let Some(time) = observation_time(update.timestamp.unwrap_or(header.timestamp), now)
+            else {
+                continue;
+            };
+            let fresh = Freshness::new(now, Some(time.min(observed)), 90, 180);
+            if fresh.expires_at <= now {
+                continue;
+            }
+            let calls = match db {
+                Some(db) => Feed::trip(db, &trip.trip_id)?,
+                None => Vec::new(),
+            };
+            let day = if trip.schedule_relationship == 0 && trip.start_time.is_empty() {
+                chrono::NaiveDate::parse_from_str(&trip.start_date, "%Y%m%d").ok()
+            } else {
+                None
+            };
+            let epoch = match (day, db) {
+                (Some(date), Some(db)) => {
+                    let valid:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM trip JOIN service_day ON service_day.service=trip.service WHERE trip.source=? AND service_day.day=?)",rusqlite::params![trip.trip_id,date.to_string()],|r|r.get(0))?;
+                    valid.then(|| crate::schedule::service_start(date).timestamp())
+                }
+                _ => None,
+            };
+            if update.stop_time_update.len() > 4096 {
+                return Err("too many updates for a trip".into());
+            }
+            for stop in update.stop_time_update {
+                visited += 1;
+                if visited > 120000 {
+                    return Err("too many stop updates".into());
+                }
+                if !matches!(stop.schedule_relationship, 0 | 3) {
+                    continue;
+                }
+                let props = stop.stop_time_properties.as_ref();
+                let id = props
+                    .map(|p| p.assigned_stop_id.as_str())
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or(&stop.stop_id);
+                let mut matches = calls.iter().filter(|c| match stop.stop_sequence {
+                    Some(seq) => c.seq == seq,
+                    None => c.source == id,
+                });
+                let call = matches.next();
+                if matches.next().is_some() || (id.is_empty() && epoch.is_none()) {
+                    ambiguous += 1;
+                    continue;
+                }
+                if call.is_some_and(|c| {
+                    !trip.route_id.is_empty() && c.route != route_name(&trip.route_id)
+                }) {
+                    unmatched += 1;
+                    continue;
+                }
+                let assigned = props.is_some_and(|p| !p.assigned_stop_id.is_empty());
+                if !assigned && call.is_some_and(|c| !id.is_empty() && c.source != id) {
+                    continue;
+                }
+                let pickup = props
+                    .and_then(|p| p.pickup_type)
+                    .or_else(|| call.map(|c| i32::from(c.pickup)));
+                if pickup.is_some_and(|v| v != 0) {
+                    continue;
+                }
+                let source = if id.is_empty() {
+                    call.map(|c| c.source.as_str()).unwrap_or("")
+                } else {
+                    id
+                };
+                let raw_route = if trip.route_id.is_empty() {
+                    call.map(|c| c.route.as_str()).unwrap_or("")
+                } else {
+                    &trip.route_id
+                };
+                if !valid_label(source) || !valid_label(raw_route) {
+                    unmatched += 1;
+                    continue;
+                }
+                let route = route_name(raw_route);
+                let color = route_color(&route);
+                let place = match call
+                    .filter(|c| c.source == source)
+                    .and_then(|c| c.place.clone())
+                {
+                    Some(place) => Some(place),
+                    None => schedule.and_then(|f| f.stop_places.get(source).cloned()),
+                }
+                .or_else(|| {
+                    (color.is_none() && schedule.is_none())
+                        .then(|| format!("cta:bus_stop:{source}"))
+                });
+                let Some(place) = place else {
+                    unmatched += 1;
                     continue;
                 };
-                time.min(observed)
-            }
-            None => observed,
-        };
-        let freshness = Freshness::new(now, Some(source), 90, 180);
-        if freshness.expires_at <= now {
-            continue;
-        }
-        let trip_index = trips.get(trip.trip_id.as_str()).copied();
-        let static_trip = schedule
-            .zip(trip_index)
-            .map(|(feed, index)| &feed.trips[index]);
-        let raw_route = if trip.route_id.is_empty() {
-            let Some(static_trip) = static_trip else {
-                continue;
-            };
-            &static_trip.route
-        } else {
-            &trip.route_id
-        };
-        if !valid_label(raw_route) {
-            continue;
-        }
-        let route = route_name(raw_route);
-        let color = route_color(&route);
-        let trip_headsign = update
-            .trip_properties
-            .as_ref()
-            .map(|props| props.trip_headsign.as_str())
-            .filter(|label| valid_label(label));
-        for stop in update.stop_time_update {
-            if !matches!(stop.schedule_relationship, 0 | 3)
-                || stop
-                    .stop_time_properties
-                    .as_ref()
-                    .is_some_and(|props| props.pickup_type != 0)
-            {
-                continue;
-            }
-            let stop_id = stop
-                .stop_time_properties
-                .as_ref()
-                .map(|props| props.assigned_stop_id.as_str())
-                .filter(|id| !id.is_empty())
-                .unwrap_or(&stop.stop_id);
-            if stop_id.is_empty() || stop_id.len() > 120 {
-                continue;
-            }
-            let (kind, at) = match (
-                stop.arrival.and_then(|e| e.time),
-                stop.departure.and_then(|e| e.time),
-            ) {
-                (Some(time), _) => ("arrival", time),
-                (None, Some(time)) => ("departure", time),
-                (None, None) => continue,
-            };
-            let Some(at) = DateTime::from_timestamp(at, 0).filter(|time| {
-                *time >= now - ChronoDuration::seconds(30)
-                    && *time <= now + ChronoDuration::hours(3)
-            }) else {
-                continue;
-            };
-
-            let station = schedule.and_then(|feed| feed.rail_platforms.get(stop_id));
-            let place_id = match station {
-                Some(station) => station.clone(),
-                None if color.is_none() => format!("cta:bus_stop:{stop_id}"),
-                None => continue,
-            };
-            let destination = stop
-                .stop_time_properties
-                .as_ref()
-                .map(|props| props.stop_headsign.as_str())
-                .filter(|label| valid_label(label))
-                .or(trip_headsign)
-                .or_else(|| {
-                    let (feed, index) = schedule.zip(trip_index)?;
-                    let actual_platform = station.and_then(|_| stop_id.parse().ok());
-                    destination(
-                        feed,
-                        index,
-                        &route,
-                        &place_id,
-                        stop.stop_sequence,
-                        actual_platform,
-                    )
-                })
-                .unwrap_or("Destination unavailable");
-            snapshot
-                .stops
-                .entry(place_id)
-                .or_default()
-                .push(TransitEvent {
+                if trip.schedule_relationship == 0 && pickup.is_none() {
+                    unmatched += 1;
+                    continue;
+                }
+                let event_time = |event: Option<StopTimeEvent>, scheduled: Option<i64>| {
+                    let e = event?;
+                    e.time.or_else(|| {
+                        epoch?
+                            .checked_add(scheduled?)?
+                            .checked_add(i64::from(e.delay?))
+                    })
+                };
+                let (kind, at) = match (
+                    event_time(stop.arrival, call.and_then(|c| c.arrival)),
+                    event_time(stop.departure, call.and_then(|c| c.departure)),
+                ) {
+                    (Some(t), _) => (EventKind::Arrival, t),
+                    (_, Some(t)) => (EventKind::Departure, t),
+                    _ => {
+                        missing_times += 1;
+                        continue;
+                    }
+                };
+                let Some(at) = DateTime::from_timestamp(at, 0).filter(|t| {
+                    *t >= now - ChronoDuration::seconds(30) && *t <= now + ChronoDuration::hours(3)
+                }) else {
+                    continue;
+                };
+                let destination = props
+                    .map(|p| p.stop_headsign.as_str())
+                    .filter(|s| valid_label(s))
+                    .or_else(|| {
+                        update
+                            .trip_properties
+                            .as_ref()
+                            .map(|p| p.trip_headsign.as_str())
+                            .filter(|s| valid_label(s))
+                    })
+                    .or_else(|| {
+                        call.filter(|c| c.route == route)
+                            .map(|c| c.headsign.as_str())
+                            .filter(|s| valid_label(s))
+                    })
+                    .unwrap_or("Destination unavailable");
+                stops.entry(place).or_default().push(TransitEvent {
                     id: format!(
-                        "cta-gtfs-rt:{}:{}:{}",
+                        "cta-gtfs-rt:{}:{source}:{}",
                         entity.id,
-                        stop_id,
                         stop.stop_sequence.unwrap_or_default()
                     ),
-                    color: color.clone(),
-                    route: route.clone(),
+                    route,
                     destination: destination.into(),
-                    expected_at: Some(at),
-                    scheduled_at: None,
-                    time_basis: "prediction".into(),
-                    status: "normal".into(),
+                    time: EventTime::Prediction(at),
+                    status: "normal",
                     approaching: false,
-                    event_kind: kind.into(),
-                    freshness: freshness.clone(),
+                    event_kind: kind,
+                    color,
+                    freshness: fresh.clone(),
                 });
+                accepted += 1;
+            }
         }
+        if unmatched > 0 && accepted == 0 {
+            return Err("CTA stop mappings unavailable".into());
+        }
+        for events in stops.values_mut() {
+            events.sort_by(|a, b| (a.time.instant(), &a.id).cmp(&(b.time.instant(), &b.id)));
+        }
+        eprintln!(
+            "cta_snapshot events={accepted} unmapped={unmatched} missing_time={missing_times} ambiguous={ambiguous} unsupported={unsupported} source_age_s={}",
+            (now - observed).num_seconds()
+        );
+        Ok(CtaSnapshot {
+            freshness: Freshness::new(now, Some(observed), 90, 180),
+            rail_mapped: schedule.is_some(),
+            stops,
+        })
+    };
+    match schedule {
+        Some(f) => f.reader(true, |db| decode(Some(db))),
+        None => decode(None),
     }
-    for events in snapshot.stops.values_mut() {
-        events.sort_by(|a, b| (a.expected_at, &a.id).cmp(&(b.expected_at, &b.id)));
-    }
-    Ok(snapshot)
+    .map_err(|_| FeedError::invalid())
 }
-
 fn valid_label(label: &str) -> bool {
     !label.trim().is_empty() && label.len() <= 120 && !label.chars().any(char::is_control)
 }
-
-fn destination<'a>(
-    feed: &'a Feed,
-    trip: usize,
-    route: &str,
-    place_id: &str,
-    sequence: Option<u32>,
-    platform: Option<std::num::NonZeroU32>,
-) -> Option<&'a str> {
-    if feed.trips[trip].route != route {
-        return None;
-    }
-    let mut calls = feed.stops.get(place_id)?.iter().filter(|call| {
-        call.0 as usize == trip
-            && sequence.is_none_or(|seq| call.2 == seq)
-            && call.4.is_none_or(|candidate| platform == Some(candidate))
-    });
-    let headsign = calls.next()?.3;
-    calls
-        .all(|call| call.3 == headsign)
-        .then(|| feed.destinations[headsign as usize].as_str())
-}
-
 pub(crate) async fn collect(state: AppState, key: String) {
     let mut url = Url::parse("https://transitdata.transitchicago.com/GtfsRealtime/TripUpdates.pb")
-        .expect("constant CTA feed URL");
+        .expect("constant CTA URL");
     url.query_pairs_mut().append_pair("key", &key);
-    let mut failures = 0_u32;
-    let mut next_attempt = tokio::time::Instant::now();
+    let mut failures = 0u32;
     loop {
-        tokio::time::sleep_until(next_attempt).await;
-        let schedules = {
-            let mut cache = state.cache.write().await;
-            cache.cleanup(Utc::now());
-            cache.cta_demand.map(|_| cache.schedules.clone())
-        };
-        let Some(schedules) = schedules else {
+        if !crate::service::active(state.demand.lock().await.cta, Utc::now()) {
             state.cta_wake.notified().await;
             continue;
-        };
-        let started_at = tokio::time::Instant::now();
+        }
+        let reserve =
+            crate::quota::reserve(state.data_dir.clone(), "cta", state.settings.cta_budget, 30)
+                .await;
+        match reserve {
+            Ok(0) => {}
+            Ok(wait) => {
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+                continue;
+            }
+            Err(_) => {
+                eprintln!("cta_quota_storage_unavailable");
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                continue;
+            }
+        }
+        let edition = state
+            .cache
+            .read()
+            .await
+            .schedules
+            .0
+            .get(&crate::schedule::Operator::Cta)
+            .cloned();
+        let started = tokio::time::Instant::now();
         let result = match transport::bytes(&state.client, url.clone(), 8_000_000).await {
             Ok(bytes) => {
-                let now = Utc::now();
+                let schedule = edition.clone();
                 tokio::task::spawn_blocking(move || {
-                    snapshot(&bytes, schedules.feed("cta_bus"), now)
+                    snapshot(&bytes, schedule.as_deref(), Utc::now())
                 })
                 .await
                 .unwrap_or_else(|_| Err(FeedError::invalid()))
             }
             Err(error) => Err(error),
         };
-        match result {
-            Ok(snapshot) => {
-                failures = 0;
-                next_attempt = started_at + REFRESH_INTERVAL;
-                let mut cache = state.cache.write().await;
-                cache.cta = Some(snapshot);
-                for provider in PROVIDERS {
-                    cache.failed.remove(provider);
+        let delay = {
+            let mut cache = state.cache.write().await;
+            match result {
+                Ok(snapshot) => {
+                    let still_current = cache
+                        .schedules
+                        .0
+                        .get(&crate::schedule::Operator::Cta)
+                        .map(std::sync::Arc::as_ptr)
+                        == edition.as_ref().map(std::sync::Arc::as_ptr);
+                    if still_current
+                        && cache.cta.as_ref().is_none_or(|s| {
+                            s.freshness.source_observed_at <= snapshot.freshness.source_observed_at
+                        })
+                    {
+                        cache.cta = Some(snapshot.into());
+                        for id in PROVIDERS {
+                            cache.failed.remove(&id);
+                        }
+                    }
+                    failures = 0;
+                    REFRESH_INTERVAL
+                }
+                Err(e) => {
+                    for id in PROVIDERS {
+                        cache.failed.insert(id, e.message);
+                    }
+                    failures = failures.saturating_add(1);
+                    let jitter = Utc::now().timestamp_subsec_millis() as u64 % 6;
+                    Duration::from_secs(
+                        jitter
+                            + e.retry_after_s
+                                .unwrap_or(0)
+                                .max((30 << failures.min(5)).min(900)),
+                    )
                 }
             }
-            Err(error) => {
-                failures = failures.saturating_add(1);
-                let backoff = (30 * 2_u64.pow(failures.min(5))).min(900);
-                let delay = error.retry_after_s.unwrap_or(0).clamp(backoff, 86_400);
-                next_attempt = tokio::time::Instant::now() + Duration::from_secs(delay);
-                let mut cache = state.cache.write().await;
-                for provider in PROVIDERS {
-                    cache.failed.insert(provider.into(), error.message);
-                }
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::schedule::{Call, ScheduleInfo, Trip};
-
-    #[test]
-    fn full_feed_maps_buses_and_both_headsigns_of_a_loop_train() {
-        let now: DateTime<Utc> = "2026-12-07T02:00:00Z".parse().unwrap();
-        let bus = "cta:bus_stop:11174";
-        let rail = "cta:rail_station:40460";
-        let date = now.date_naive();
-        let schedule = Feed {
-            operator: "cta".into(),
-            info: ScheduleInfo {
-                version: "fixture".into(),
-                imported_at: now,
-                coverage_start: date,
-                coverage_end: date,
-                valid_until: now + ChronoDuration::days(1),
-            },
-            services: [("daily".into(), vec![date])].into(),
-            trips: vec![Trip {
-                id: "brown".into(),
-                service: "daily".into(),
-                route: "Brown".into(),
-                color: None,
-            }],
-            destinations: vec!["Loop".into(), "Kimball".into()],
-            stops: [(
-                rail.into(),
-                vec![
-                    Call(0, 0, 19, 0, "30091".parse().ok()),
-                    Call(0, 0, 27, 1, "30090".parse().ok()),
-                ],
-            )]
-            .into(),
-            rail_platforms: [("30091".into(), rail.into()), ("30090".into(), rail.into())].into(),
-            frequency_stops: Default::default(),
-            untimed_stops: Default::default(),
         };
-        let at = now + ChronoDuration::minutes(3);
-        let bus_departure = StopTimeUpdate {
-            stop_id: "11174".into(),
-            departure: Some(StopTimeEvent {
-                time: Some(at.timestamp()),
-            }),
-            ..Default::default()
-        };
-        let inbound = StopTimeUpdate {
-            stop_id: "30091".into(),
-            arrival: Some(StopTimeEvent {
-                time: Some(at.timestamp()),
-            }),
-            ..Default::default()
-        };
-        let outbound = StopTimeUpdate {
-            stop_id: "30090".into(),
-            arrival: Some(StopTimeEvent {
-                time: Some((at + ChronoDuration::minutes(10)).timestamp()),
-            }),
-            ..Default::default()
-        };
-        let skipped = StopTimeUpdate {
-            schedule_relationship: 1,
-            ..bus_departure.clone()
-        };
-        let entity = |id: &str, route: &str, schedule_relationship, stop_time_update| FeedEntity {
-            id: id.into(),
-            trip_update: Some(TripUpdate {
-                trip: Some(TripDescriptor {
-                    trip_id: id.into(),
-                    route_id: route.into(),
-                    schedule_relationship,
-                }),
-                stop_time_update,
-                timestamp: Some((now - ChronoDuration::seconds(10)).timestamp() as u64),
-                trip_properties: None,
-            }),
-            ..Default::default()
-        };
-        let feed = FeedMessage {
-            header: Some(FeedHeader {
-                version: "2.0".into(),
-                timestamp: now.timestamp() as u64,
-                incrementality: 0,
-            }),
-            entity: vec![
-                entity("bus", "82", 0, vec![bus_departure.clone(), skipped]),
-                entity("brown", "Brn", 0, vec![inbound, outbound]),
-                entity("canceled", "82", 3, vec![bus_departure]),
-            ],
-        }
-        .encode_to_vec();
-
-        let board = snapshot(&feed, Some(&schedule), now).unwrap();
-        assert_eq!(board.stops[bus].len(), 1);
-        assert_eq!(board.stops[bus][0].event_kind, "departure");
-        assert_eq!(board.stops[rail].len(), 2);
-        let arrival = &board.stops[rail][0];
-        assert_eq!(arrival.route, "Brown");
-        assert_eq!(arrival.destination, "Loop");
-        assert_eq!(board.stops[rail][1].destination, "Kimball");
-        assert_eq!(arrival.expected_at, Some(at));
-        assert_eq!(
-            arrival.freshness.source_observed_at,
-            Some(now - ChronoDuration::seconds(10))
-        );
-        assert!(snapshot(&feed, Some(&schedule), now + ChronoDuration::minutes(3)).is_err());
+        tokio::time::sleep_until(started + delay).await;
     }
 }

@@ -69,7 +69,9 @@ pub async fn bytes(client: &Client, url: Url, max_bytes: usize) -> Result<Vec<u8
             });
         return Err(FeedError {
             message: "The provider is temporarily unavailable or its credentials need attention.",
-            retry_after_s: retry,
+            retry_after_s: retry
+                .map(|s| s.clamp(1, 86400))
+                .or_else(|| matches!(response.status().as_u16(), 401 | 403).then_some(3600)),
         });
     }
     if response

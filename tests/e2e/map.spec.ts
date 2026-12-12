@@ -1,3 +1,4 @@
+import { defaultConfig } from '../../src/lib/demo';
 import { expect, test } from '@playwright/test';
 
 test.beforeEach(async ({ page }) => {
@@ -32,19 +33,27 @@ test('map renderer loads its bundled worker and keeps text alternatives availabl
 
 test('half-screen map preserves all places during pagination, displays both directions and typed bike counts', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
+  // The Divvy panel is always visible. Add transit pins to force a second page.
+  await page.addInitScript(config => localStorage.setItem('near-next:board:v1', JSON.stringify(config)), {
+    ...defaultConfig,
+    selections: [...defaultConfig.selections, ...Array.from({ length: 5 }, (_, index) => ({
+      ...defaultConfig.selections[1], id: 'extra-' + index, destination: 'Extra ' + index,
+    }))],
+  });
   await page.route('https://api.protomaps.com/**', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#13242b' } }] }) }));
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
   await expect(page.locator('.map-state')).toHaveCount(0, { timeout: 15_000 });
   const mart = page.getByRole('button', { name: 'Merchandise Mart. Show stop details', exact: true });
-  await expect(mart).toContainText('Kimball');
-  await expect(mart).toContainText('Loop');
-  await expect(mart.locator('.map-times > span')).toHaveCount(4);
+  await expect(mart).toContainText('Brown');
   const divvy = page.getByRole('button', { name: 'Orleans St & Merchandise Mart Plaza. Show stop details', exact: true });
-  await expect(divvy).toContainText('7 pedal');
-  await expect(divvy).toContainText('12 e-bikes');
-  await expect(page.locator('.map-vehicle')).toHaveCount(3);
+  await divvy.click();
+  const stationDetails = page.getByRole('region', { name: 'Orleans St & Merchandise Mart Plaza details' });
+  await expect(stationDetails).toContainText('7 pedal');
+  await expect(stationDetails).toContainText('12 e-bikes');
+  await page.getByRole('button', { name: 'Close stop details' }).click();
+  await expect(page.locator('.map-vehicle')).toHaveCount(6);
   const geo = await page.locator('.dashboard-layout').evaluate(element => {
     const panes = [...element.children].map(e => e.getBoundingClientRect());
     return { list: panes[0].width, map: panes[1].width, listRight: panes[0].right, mapLeft: panes[1].left };
@@ -54,12 +63,16 @@ test('half-screen map preserves all places during pagination, displays both dire
   await page.getByRole('button', { name: 'Next board page' }).click();
   await expect(mart).toBeVisible();
   await expect(divvy).toBeVisible();
-  await expect(page.locator('.map-vehicle')).toHaveCount(3);
+  await expect(page.locator('.map-vehicle')).toHaveCount(6);
   await page.getByRole('button', { name: 'CTA bus', exact: true }).click();
   await expect(page.getByRole('button', { name: 'CTA bus', exact: true })).toHaveAttribute('aria-pressed', 'false');
   await mart.focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('region', { name: 'Merchandise Mart details' })).toBeVisible();
+  const details = page.getByRole('region', { name: 'Merchandise Mart details' });
+  await expect(details).toBeVisible();
+  await expect(details).toContainText('Kimball');
+  await expect(details).toContainText('Loop');
+  await expect(details.locator('.map-times > span')).toHaveCount(4);
   await page.getByRole('button', { name: 'Close stop details' }).click();
   await expect(mart).toBeFocused();
   expect(errors).toEqual([]);

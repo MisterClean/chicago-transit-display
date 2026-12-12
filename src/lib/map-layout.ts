@@ -8,10 +8,10 @@ export function placeMapLabels(points: LabelPoint[], width: number, height: numb
   for (const point of points) {
     const findPosition = (w: number, h: number) => {
       let best: { left: number; top: number; score: number } | undefined;
-      for (let top = 66; top <= height - h - 35; top += 20) {
-        for (let left = 12; left <= width - w - 12; left += 20) {
+      for (let top = 57; top <= height - h - 31; top += 8) {
+        for (let left = 8; left <= width - w - 8; left += 8) {
           if (blocked.some(p => left < p.x + p.radius && left + w > p.x - p.radius && top < p.y + p.radius && top + h > p.y - p.radius)) continue;
-          if (placed.some(p => left < p.left + p.width + 10 && left + w + 10 > p.left && top < p.top + p.height + 10 && top + h + 10 > p.top)) continue;
+          if (placed.some(p => left < p.left + p.width + 6 && left + w + 6 > p.left && top < p.top + p.height + 6 && top + h + 6 > p.top)) continue;
           const dx = Math.max(left - point.x, 0, point.x - left - w);
           const dy = Math.max(top - point.y, 0, point.y - top - h);
           const score = Math.hypot(dx, dy) + Math.hypot(left + w / 2 - point.x, top + h / 2 - point.y) * .1;
@@ -22,8 +22,8 @@ export function placeMapLabels(points: LabelPoint[], width: number, height: numb
     };
     const full = findPosition(point.width, point.height);
     const compact = !full;
-    const position = full ?? findPosition(44, 44);
-    placed.push({ ...point, width: compact ? 44 : point.width, height: compact ? 44 : point.height, left: position?.left ?? 12, top: position?.top ?? 66, compact });
+    const position = full ?? findPosition(44, 28);
+    placed.push({ ...point, width: compact ? 44 : point.width, height: compact ? 28 : point.height, left: position?.left ?? 12, top: position?.top ?? 66, compact });
   }
   return placed;
 }

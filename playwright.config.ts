@@ -15,7 +15,7 @@ export default defineConfig({
     viewport: { width: 1440, height: 1000 },
   },
   webServer: {
-    command: 'npm run dev -- --host 127.0.0.1 --port 5175',
+    command: 'npm run dev -- --host 127.0.0.1 --port 5175 --bypass-lock',
     url: 'http://127.0.0.1:5175',
     reuseExistingServer: false,
     env: { VITE_PROTOMAPS_API_KEY: 'test-only-not-a-real-key' },

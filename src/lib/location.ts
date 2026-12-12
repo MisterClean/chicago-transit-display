@@ -7,13 +7,33 @@ export function nearbyLocationOptions(origin: Origin, places: Place[]) {
   const nearby = places.map(place => ({ ...place, distance: distanceMeters(origin, place) }))
     .filter(place => place.distance <= 1600)
     .sort((a, b) => a.distance - b.distance || a.id.localeCompare(b.id));
-  // Include both bus directions without letting a dense bus catalog crowd out rail and bikes.
-  const limits = { bus_stop: 2, rail_station: 1, shared_station: 1, metra_station: 1 };
+  // Leave room for all three vehicle searches, even at transfer stations.
+  const limits = { bus_stop: 6, rail_station: 1, shared_station: 1, metra_station: 1 };
+  const served = new Set<string>();
+  let unknown = 0;
   const suggestions = nearby.filter(place => {
     if ((place.kind === 'bus_stop' || place.kind === 'shared_station') && place.distance > 800) return false;
     if (limits[place.kind] === 0) return false;
+    if (place.kind === 'bus_stop') {
+      const services = place.routes.map(route => route + ':' + (place.direction ?? ''));
+      if (!services.length && ++unknown > 2) return false;
+      if (services.length && services.every(key => served.has(key))) return false;
+      services.forEach(key => served.add(key));
+    }
     limits[place.kind]--;
     return true;
   });
   return { suggestions, suggestedName: nearby[0]?.distance <= 400 ? nearby[0].name.slice(0, 80) : 'My neighborhood' };
+}
+
+export function stopName(place: Place) {
+  if (place.kind !== 'bus_stop') return place.name;
+  return place.name.replace(/ [A-Za-z/]+ Line Station$/, ' station').replace(/ \([A-Za-z/]+ Line\)$/, '');
+}
+
+export function directionLabel(direction?: string) {
+  if (!direction) return '';
+  const names: Record<string, string> = { North: 'N', South: 'S', East: 'E', West: 'W', Northeast: 'NE', Northwest: 'NW', Southeast: 'SE', Southwest: 'SW' };
+  const short = names[direction.replace(/bound$/, '')];
+  return short ? short + 'B' : direction;
 }

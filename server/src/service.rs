@@ -11,701 +11,530 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::sync::{Notify, RwLock, Semaphore};
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Settings {
+    pub map_origins: Vec<String>,
+    pub cta_budget: u32,
+    pub geocode_budget: u32,
     pub gtfs_rt_key: Option<String>,
     pub geocodio_key: Option<String>,
     pub divvy_enabled: bool,
 }
-impl Settings {
-    pub fn from_env() -> Self {
-        let key = |name| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+impl Default for Settings {
+    fn default() -> Self {
         Self {
+            map_origins: vec![],
+            gtfs_rt_key: None,
+            geocodio_key: None,
+            divvy_enabled: false,
+            cta_budget: 2880,
+            geocode_budget: 0,
+        }
+    }
+}
+impl Settings {
+    pub fn from_env() -> Result<Self, Error> {
+        let key = |name| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+        let mut map_origins = Vec::new();
+        for origin in std::env::var("MAP_ORIGINS")
+            .unwrap_or_default()
+            .split_whitespace()
+        {
+            let url = Url::parse(origin)?;
+            if url.scheme() != "https" || url.origin().ascii_serialization() != origin {
+                return Err("MAP_ORIGINS requires space-separated HTTPS origins".into());
+            }
+            map_origins.push(origin.to_owned());
+        }
+        Ok(Self {
+            map_origins,
+            cta_budget: std::env::var("CTA_DAILY_BUDGET").map_or(Ok(2880), |s| s.parse())?,
+            geocode_budget: std::env::var("GEOCODIO_DAILY_BUDGET").map_or(Ok(0), |s| s.parse())?,
             gtfs_rt_key: key("CTA_GTFS_RT_API_KEY"),
             geocodio_key: key("GEOCODIO_API_KEY"),
             divvy_enabled: std::env::var("DIVVY_ENABLED").is_ok_and(|v| v == "true"),
-        }
+        })
     }
-    pub fn providers(&self, failed: &HashMap<String, &'static str>) -> Vec<Provider> {
+    pub fn providers(&self, failed: &HashMap<ProviderId, &'static str>) -> Vec<Provider> {
         let cta_terms = "https://www.transitchicago.com/developers/terms/";
         [
-            ("cta_bus", "CTA Bus", self.gtfs_rt_key.is_some(), "Add a CTA GTFS Realtime key to connect live predictions.", "Data provided by Chicago Transit Authority", cta_terms),
-            ("cta_rail", "CTA Rail", self.gtfs_rt_key.is_some(), "Add a CTA GTFS Realtime key to connect live predictions.", "Data provided by Chicago Transit Authority", cta_terms),
-            ("metra", "Metra", false, "Import the Metra schedule feed to show published departures. Realtime is not connected.", "Metra data. Not sponsored or operated by Metra.", "https://metra.com/sites/default/files/assets/developers/gtfs_license_agreement.pdf"),
-            ("divvy", "Divvy", self.divvy_enabled, "Optional GBFS integration. Public launch requires confirmed live-data rights and any required written name/mark permission; see docs/mobility-compliance-review.md.", "Divvy availability data provided by Lyft / Divvy", "https://divvybikes.com/data-license-agreement"),
-            ("lime", "Lime", false, "Disabled pending display and aggregation permission.", "Lime integration is not enabled", "https://www.li.me/legal/public-gbfs-terms"),
-            ("spin", "Spin", false, "Disabled pending access, current service, and terms verification.", "Spin integration is not enabled", "https://www.spin.app/")
+            (ProviderId::CtaBus, "CTA Bus", self.gtfs_rt_key.is_some(), "Add a CTA GTFS Realtime key to connect live predictions.", "Data provided by Chicago Transit Authority", cta_terms),
+            (ProviderId::CtaRail, "CTA Rail", self.gtfs_rt_key.is_some(), "Add a CTA GTFS Realtime key to connect live predictions.", "Data provided by Chicago Transit Authority", cta_terms),
+            (ProviderId::Metra, "Metra", false, "Import the Metra schedule feed to show published departures. Realtime is not connected.", "Metra data. Not sponsored or operated by Metra.", "https://metra.com/sites/default/files/assets/developers/gtfs_license_agreement.pdf"),
+            (ProviderId::Divvy, "Divvy", self.divvy_enabled, "Optional GBFS integration. Public launch requires confirmed live-data rights and any required written name/mark permission; see docs/mobility-compliance-review.md.", "Divvy availability data provided by Lyft / Divvy", "https://divvybikes.com/data-license-agreement"),
+            (ProviderId::Lime, "Lime", false, "Disabled pending display and aggregation permission.", "Lime integration is not enabled", "https://www.li.me/legal/public-gbfs-terms"),
+            (ProviderId::Spin, "Spin", false, "Disabled pending access, current service, and terms verification.", "Spin integration is not enabled", "https://www.spin.app/")
         ].into_iter().map(|(id, name, enabled, pending, attribution, terms)| Provider {
-            id: id.into(), name: name.into(),
-            realtime_configured: enabled, active_source: if enabled { "realtime" } else { "none" }.into(), schedule: None,
-            connection_state: if !enabled { if ["lime", "spin"].contains(&id) { "disabled" } else { "pending" } } else if failed.contains_key(id) { "unavailable" } else { "enabled" }.into(),
-            message: if enabled { failed.get(id).copied().unwrap_or("Connected adapter; live observations appear after the shared collector refreshes.") } else { pending }.into(),
+            id, name: name.into(),
+            realtime_configured: enabled, active_source: if enabled { ActiveSource::Realtime } else { ActiveSource::None }, schedule: None,
+            connection_state: match (enabled,failed.contains_key(&id),id){
+                (true,true,_)=>ConnectionState::Unavailable,(true,false,_)=>ConnectionState::Enabled,
+                (_,_,ProviderId::Lime|ProviderId::Spin)=>ConnectionState::Disabled,_=>ConnectionState::Pending
+            },
+            message: if enabled { failed.get(&id).copied().unwrap_or("Connected adapter; live observations appear after the shared collector refreshes.") } else { pending }.into(),
             attribution: attribution.into(), terms_url: terms.into(),
         }).collect()
     }
-    pub fn enabled(&self, id: &str) -> bool {
-        match id {
-            "cta_bus" | "cta_rail" => self.gtfs_rt_key.is_some(),
-            "divvy" => self.divvy_enabled,
-            _ => false,
-        }
-    }
 }
 
-pub struct Cache {
-    pub schedules: Arc<crate::schedule::ScheduleStore>,
-    pub schedule_refreshing: bool,
-    pub schedule_error: Option<&'static str>,
-    pub catalog: Catalog,
-    pub places: HashMap<String, Place>,
-    pub cta_demand: Option<DateTime<Utc>>,
-    pub divvy_demand: Option<DateTime<Utc>>,
-    pub cta: Option<CtaSnapshot>,
-    pub stations: HashMap<String, StationSnapshot>,
-    pub vehicles: Vec<Vehicle>,
-    pub vehicles_freshness: Option<Freshness>,
-    pub failed: HashMap<String, &'static str>,
-    pub geocode_last_request: Option<DateTime<Utc>>,
-    pub api_window_start: DateTime<Utc>,
-    pub api_requests: u32,
+use crate::schedule::{Error, Feed, ImportState, Operator, ScheduleStore};
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeMap, path::PathBuf};
+use tokio::sync::Mutex;
+
+pub struct Places {
+    pub data: Catalog,
+    pub bytes: axum::body::Bytes,
+    index: HashMap<String, usize>,
 }
-impl Cache {
-    pub fn new(catalog: Catalog) -> Self {
-        Self {
-            schedules: Arc::new(crate::schedule::ScheduleStore::default()),
-            schedule_refreshing: false,
-            schedule_error: None,
-            places: catalog
-                .places
-                .iter()
-                .map(|p| (p.id.clone(), p.clone()))
-                .collect(),
-            catalog,
-            cta_demand: None,
-            divvy_demand: None,
-            cta: None,
-            stations: HashMap::new(),
-            vehicles: vec![],
-            vehicles_freshness: None,
-            failed: HashMap::new(),
-            geocode_last_request: None,
-            api_window_start: Utc::now(),
-            api_requests: 0,
-        }
+impl Places {
+    fn new(mut data: Catalog) -> Result<Self, Error> {
+        data.places.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+        let hash = Sha256::digest(serde_json::to_vec(&data)?);
+        data.version = format!("{}-{:x}", data.version, hash);
+        let index = data
+            .places
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.id.clone(), i))
+            .collect();
+        Ok(Self {
+            bytes: serde_json::to_vec(&data)?.into(),
+            data,
+            index,
+        })
     }
-    pub fn cleanup(&mut self, now: DateTime<Utc>) {
-        if self
-            .cta_demand
-            .is_some_and(|seen| seen <= now - ChronoDuration::minutes(5))
-        {
-            self.cta_demand = None;
-        }
-        if let Some(snapshot) = &mut self.cta
-            && snapshot.freshness.expires_at <= now
-        {
-            snapshot.stops.clear();
-        }
-        for snapshot in self.stations.values_mut() {
-            if snapshot.freshness.expires_at <= now {
-                snapshot.availability = Availability {
-                    classic: None,
-                    electric: None,
-                    scooters: None,
-                    docks: None,
-                    rental_state: "unknown".into(),
-                };
-            }
-        }
-        self.vehicles.retain(|v| v.freshness.expires_at > now);
+    fn get(&self, key: &str) -> Option<&Place> {
+        Some(&self.data.places[*self.index.get(key)?])
     }
 }
 #[derive(Clone)]
+pub struct Cache {
+    pub catalog: Arc<Places>,
+    pub schedules: ScheduleStore,
+    pub imports: BTreeMap<Operator, ImportState>,
+    pub cta: Option<Arc<CtaSnapshot>>,
+    pub stations: Arc<HashMap<String, StationSnapshot>>,
+    pub vehicles: Arc<Vec<Vehicle>>,
+    pub vehicles_freshness: Option<Freshness>,
+    pub failed: HashMap<ProviderId, &'static str>,
+}
+impl Cache {
+    pub fn cleanup(&mut self, now: DateTime<Utc>) {
+        if let Some(s) = self
+            .cta
+            .as_mut()
+            .filter(|s| s.freshness.expires_at <= now && !s.stops.is_empty())
+        {
+            *s = Arc::new(CtaSnapshot {
+                freshness: s.freshness.clone(),
+                rail_mapped: s.rail_mapped,
+                stops: HashMap::new(),
+            });
+        }
+        if self.vehicles.iter().any(|v| v.freshness.expires_at <= now) {
+            Arc::make_mut(&mut self.vehicles).retain(|v| v.freshness.expires_at > now);
+        }
+    }
+}
+#[derive(Default)]
+pub struct Demand {
+    pub cta: Option<DateTime<Utc>>,
+    pub divvy: Option<DateTime<Utc>>,
+}
+pub fn active(seen: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
+    seen.is_some_and(|t| now - t < ChronoDuration::minutes(5))
+}
+#[derive(Clone)]
 pub struct AppState {
-    pub settings: Settings,
+    pub settings: Arc<Settings>,
     pub cache: Arc<RwLock<Cache>>,
     pub client: Client,
-    pub geocode_slots: Arc<Semaphore>,
+    pub demand: Arc<Mutex<Demand>>,
     pub(crate) cta_wake: Arc<Notify>,
+    writer: Arc<Mutex<()>>,
+    pub slots: Arc<Semaphore>,
+    pub geocode_slots: Arc<Semaphore>,
+    pub data_dir: PathBuf,
 }
 impl AppState {
-    pub fn new(settings: Settings) -> Result<Self, Box<dyn std::error::Error>> {
-        let catalog = catalog::load()?;
-        if catalog.places.is_empty() {
-            return Err("Embedded catalog is empty".into());
-        }
+    pub fn new(settings: Settings) -> Result<Self, Error> {
+        let catalog = Arc::new(Places::new(catalog::load()?)?);
         Ok(Self {
-            settings,
-            cache: Arc::new(RwLock::new(Cache::new(catalog))),
+            settings: Arc::new(settings),
+            cache: Arc::new(RwLock::new(Cache {
+                catalog,
+                schedules: Default::default(),
+                imports: Default::default(),
+                cta: None,
+                stations: Default::default(),
+                vehicles: Default::default(),
+                vehicles_freshness: None,
+                failed: Default::default(),
+            })),
             client: transport::client()?,
+            demand: Default::default(),
+            cta_wake: Default::default(),
+            writer: Default::default(),
+            slots: Arc::new(Semaphore::new(4)),
             geocode_slots: Arc::new(Semaphore::new(1)),
-            cta_wake: Arc::new(Notify::new()),
+            data_dir: std::env::var_os("DATA_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| crate::schedule::refresh::DEFAULT_DIR.into()),
         })
     }
-    /// Install a fully validated store before starting collectors or accepting requests.
-    pub fn with_schedules(
-        mut self,
-        schedules: crate::schedule::ScheduleStore,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
-        schedules.validate()?;
-        let mut catalog = catalog::load()?;
-        schedules.enrich(&mut catalog);
-        let mut cache = Cache::new(catalog);
-        cache.schedules = Arc::new(schedules);
-        self.cache = Arc::new(RwLock::new(cache));
-        Ok(self)
+    pub async fn install(&self, op: Operator, feed: Arc<Feed>) -> Result<(), Error> {
+        self.publish(CatalogChange::Schedule(op, feed)).await
+    }
+    async fn publish(&self, change: CatalogChange) -> Result<(), Error> {
+        let _writer = self.writer.lock().await;
+        let current = self.cache.read().await.clone();
+        let mut schedules = current.schedules;
+        let cta_changed = matches!(change, CatalogChange::Schedule(Operator::Cta, _));
+        let stations = match change {
+            CatalogChange::Schedule(op, f) => {
+                schedules.0.insert(op, f);
+                current
+                    .catalog
+                    .data
+                    .places
+                    .iter()
+                    .filter(|p| p.provider_id == ProviderId::Divvy)
+                    .cloned()
+                    .collect()
+            }
+            CatalogChange::Stations(stations) => stations,
+        };
+        let (catalog, schedules) = tokio::task::spawn_blocking(move || {
+            let mut catalog = catalog::load()?;
+            schedules.enrich(&mut catalog);
+            catalog.places.extend(stations);
+            Ok::<_, Error>((Arc::new(Places::new(catalog)?), schedules))
+        })
+        .await??;
+        let mut cache = self.cache.write().await;
+        cache.schedules = schedules;
+        cache.catalog = catalog;
+        if cta_changed {
+            cache.cta = None;
+        }
+        Ok(())
     }
     pub fn providers(&self, cache: &Cache, now: DateTime<Utc>) -> Vec<Provider> {
-        let mut providers = self.settings.providers(&cache.failed);
-        for provider in &mut providers {
-            if let Some(feed) = cache.schedules.feed(&provider.id) {
-                provider.schedule = Some(feed.info.clone());
-                if !provider.realtime_configured {
-                    provider.active_source = "schedule".into();
-                    provider.connection_state = if feed.covers(now) {
-                        "enabled"
+        let mut list = self.settings.providers(&cache.failed);
+        for p in &mut list {
+            if let Some(feed) = cache.schedules.feed(p.id) {
+                p.schedule = Some(feed.info.clone());
+                if !p.realtime_configured {
+                    p.active_source = ActiveSource::Schedule;
+                    p.connection_state = if feed.covers(now) {
+                        ConnectionState::Enabled
                     } else {
-                        "unavailable"
-                    }
-                    .into();
-                    provider.message = if feed.covers(now) { "Published schedules available; realtime is not connected." } else { "Published schedule is outside its coverage dates. Refresh the schedule feed." }.into();
-                }
-            } else if !provider.realtime_configured
-                && ["cta_bus", "cta_rail", "metra"].contains(&provider.id.as_str())
-            {
-                if cache.schedule_refreshing {
-                    provider.message =
-                        "Downloading published schedules. Departures will appear automatically."
-                            .into();
-                } else if let Some(error) = cache.schedule_error {
-                    provider.message = error.into();
-                    provider.connection_state = "unavailable".into();
+                        ConnectionState::Unavailable
+                    };
+                    p.message = "Published schedule. Live service changes are unavailable.".into();
                 }
             }
         }
-        providers
+        list
     }
-    pub async fn board(&self, query: BoardQuery, now: DateTime<Utc>) -> BoardResponse {
-        let mut cache = self.cache.write().await;
-        cache.cleanup(now);
-        let mut cards = Vec::new();
-        for selection in query.selections {
-            let place = cache.places.get(&selection.place_id).cloned();
-            let mut card = BoardCard::placeholder(&selection.id, place.clone());
-            let Some(place) = place else {
-                if selection.place_id.starts_with("divvy:shared_station:") {
-                    card.kind = "shared_station".into();
-                    card.provider_id = "divvy".into();
-                    card.title = "Divvy station".into();
-                    if !self.settings.divvy_enabled {
-                        card.state = "not_connected".into();
-                        card.message = Some("Divvy is not connected on this server. Your saved station is preserved.".into());
-                        cards.push(card);
-                        continue;
-                    }
-                    if !cache
-                        .catalog
-                        .places
-                        .iter()
-                        .any(|p| p.provider_id == "divvy")
-                    {
-                        cache.divvy_demand = Some(now);
-                        unavailable_or_loading(&mut card, &cache, "divvy");
-                        cards.push(card);
-                        continue;
-                    }
-                }
-                card.state = "removed".into();
-                card.message = Some("Choose a replacement stop or station. The saved identifier is not in this catalog.".into());
-                cards.push(card);
-                continue;
-            };
-            if !self.settings.enabled(&place.provider_id) {
-                if let Some(feed) = cache.schedules.feed(&place.provider_id) {
-                    feed.fill_card(&mut card, &selection, now);
-                    cards.push(card);
-                    continue;
-                }
-                if cache.schedule_refreshing
-                    && ["cta_bus", "cta_rail", "metra"].contains(&place.provider_id.as_str())
-                {
-                    card.state = "loading".into();
-                    card.message = Some(
-                        "Downloading published schedules. Departures will appear automatically."
-                            .into(),
-                    );
-                    cards.push(card);
-                    continue;
-                }
-                card.state = "not_connected".into();
-                card.message = Some(
-                    if ["cta_bus", "cta_rail", "metra"].contains(&place.provider_id.as_str()) {
-                        cache.schedule_error.unwrap_or(
-                            "Realtime is not connected and no published schedule is loaded yet.",
-                        )
-                    } else {
-                        "This provider is not connected on this server."
-                    }
-                    .into(),
-                );
-                cards.push(card);
-                continue;
-            }
-            if place.provider_id == "divvy" {
-                cache.divvy_demand = Some(now);
-                if let Some(snapshot) = cache.stations.get(&place.source_id) {
-                    let mut freshness = snapshot.freshness.clone();
-                    freshness.update(now);
-                    card.state = if freshness.state == "unavailable" {
-                        "unavailable"
-                    } else if freshness.state == "stale" {
-                        "stale"
-                    } else {
-                        "ready"
-                    }
-                    .into();
-                    if freshness.state != "unavailable" {
-                        let mut availability = snapshot.availability.clone();
-                        if place.direction.as_deref() == Some("Virtual station") {
-                            availability.docks = None;
-                        }
-                        card.availability = Some(availability);
-                    }
-                    card.freshness = Some(freshness);
-                    if snapshot.availability.rental_state != "available" {
-                        card.message =
-                            Some("Rentals are unavailable or unconfirmed at this station.".into());
-                    }
-                } else {
-                    unavailable_or_loading(&mut card, &cache, "divvy");
-                }
-            } else {
-                if cache.cta_demand.replace(now).is_none() {
+    pub async fn board(
+        &self,
+        query: BoardQuery,
+        now: DateTime<Utc>,
+    ) -> Result<BoardResponse, &'static str> {
+        let permit = self
+            .slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| "Board readers are busy.")?;
+        let view = self.cache.read().await.clone();
+        {
+            let mut demand = self.demand.lock().await;
+            if self.settings.gtfs_rt_key.is_some()
+                && query
+                    .selections
+                    .iter()
+                    .filter_map(|s| view.catalog.get(&s.place_id))
+                    .any(|p| gtfs_realtime::PROVIDERS.contains(&p.provider_id))
+            {
+                if !active(demand.cta, now) {
                     self.cta_wake.notify_one();
                 }
-                fill_cta_card(&mut card, &cache, &selection, now);
+                demand.cta = Some(now);
             }
-            if card.state == "unavailable" && card.freshness.is_some() {
-                card.message = Some(
-                    "The last observation has expired. Waiting for a fresh provider response."
-                        .into(),
-                );
-            }
-            if cache.failed.contains_key(&place.provider_id)
-                && card.freshness.as_ref().is_some_and(|f| f.expires_at > now)
+            if self.settings.divvy_enabled
+                && (!query.vehicle_rules.is_empty()
+                    || query
+                        .selections
+                        .iter()
+                        .any(|s| s.place_id.starts_with("divvy:shared_station:")))
             {
-                card.state = "stale".into();
-                card.message = Some(
-                    "The latest refresh failed. Showing the last observation until it expires."
-                        .into(),
-                );
+                demand.divvy = Some(now);
             }
-            cards.push(card);
         }
-        for rule in query.vehicle_rules {
-            let mut card = BoardCard::placeholder(&rule.id, None);
-            card.kind = "vehicles".into();
-            card.provider_id = "divvy".into();
-            card.title = if rule.vehicle_type == "scooter" {
-                "Nearby Divvy scooters"
+        let state = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let cards: Vec<_> = query
+                .selections
+                .iter()
+                .map(|s| state.selection(&view, s, now))
+                .chain(
+                    query
+                        .vehicle_rules
+                        .iter()
+                        .map(|r| state.vehicles(&view, r, query.origin, now)),
+                )
+                .collect();
+            let next_poll_after_s = if cards.iter().any(|c| c.state == CardState::Loading) {
+                5
+            } else if !cards.is_empty() && cards.iter().all(|c| c.schedule.is_some()) {
+                cards
+                    .iter()
+                    .flat_map(|c| &c.events)
+                    .map(|e| e.time.instant())
+                    .map(|t| (t - now).num_seconds().clamp(5, 300) as u32)
+                    .min()
+                    .unwrap_or(300)
             } else {
-                "Nearby electric bikes"
+                30
+            };
+            BoardResponse {
+                schema_version: 1,
+                server_time: now,
+                next_poll_after_s,
+                catalog_version: view.catalog.data.version.clone(),
+                providers: state.providers(&view, now),
+                cards,
+                attributions: vec![
+                    "Data provided by Chicago Transit Authority".into(),
+                    format!(
+                        "Not sponsored or operated by Metra. Station snapshot: {}.",
+                        CATALOG_VERSION
+                    ),
+                ],
             }
-            .into();
-            card.subtitle = format!("Within {} m", rule.radius_m);
-            if !self.settings.divvy_enabled {
-                card.state = "not_connected".into();
-                card.message = Some("Divvy is not connected on this server.".into());
-            } else {
-                cache.divvy_demand = Some(now);
-                if let Some(ref freshness) = cache.vehicles_freshness {
-                    let mut freshness = freshness.clone();
-                    freshness.update(now);
-                    if freshness.state != "unavailable" {
-                        if let Some(origin) = query.origin {
-                            card.vehicles = cache
-                                .vehicles
-                                .iter()
-                                .filter(|v| {
-                                    v.vehicle_type == rule.vehicle_type
-                                        && v.freshness.stale_at > now
-                                })
-                                .cloned()
-                                .map(|mut v| {
-                                    v.distance_m = distance_m(origin, v.lat, v.lon);
-                                    v.freshness.update(now);
-                                    v
-                                })
-                                .filter(|v| v.distance_m <= f64::from(rule.radius_m))
-                                .collect();
-                            card.vehicles
-                                .sort_by(|a, b| a.distance_m.total_cmp(&b.distance_m));
-                            card.vehicles.truncate(rule.limit);
-                        }
-                        card.state = if freshness.state == "stale" {
-                            "stale"
-                        } else if card.vehicles.is_empty() {
-                            "empty"
-                        } else {
-                            "ready"
-                        }
-                        .into();
-                        card.freshness = Some(freshness);
-                        if card.vehicles.is_empty() {
-                            card.message = Some(
-                                "No available vehicles of this type reported within this radius."
-                                    .into(),
-                            );
-                        }
-                    } else {
-                        card.state = "unavailable".into();
-                        card.message = Some(
-                            "Vehicle observations have expired. Waiting for the provider.".into(),
-                        );
-                    }
-                } else {
-                    unavailable_or_loading(&mut card, &cache, "divvy");
+        })
+        .await
+        .map_err(|_| "Board worker unavailable.")
+    }
+    fn selection(&self, view: &Cache, s: &Selection, now: DateTime<Utc>) -> BoardCard {
+        let place = view.catalog.get(&s.place_id);
+        let mut card = BoardCard::placeholder(&s.id, place.cloned());
+        let Some(p) = place else {
+            if s.place_id.starts_with("divvy:shared_station:") {
+                card.kind = "shared_station".into();
+                card.provider_id = ProviderId::Divvy;
+                if !self.settings.divvy_enabled {
+                    card.set(
+                        CardState::NotConnected,
+                        "Shared mobility is disabled. Your saved selection is preserved.",
+                    );
+                    return card;
+                }
+                if !view
+                    .catalog
+                    .data
+                    .places
+                    .iter()
+                    .any(|p| p.provider_id == ProviderId::Divvy)
+                {
+                    waiting(&mut card, view);
+                    return card;
                 }
             }
-            if cache.failed.contains_key("divvy")
-                && card.freshness.as_ref().is_some_and(|f| f.expires_at > now)
-            {
-                card.state = "stale".into();
-                card.message = Some(
-                    "The latest refresh failed. Showing the last observation until it expires."
-                        .into(),
-                );
-            }
-            cards.push(card);
-        }
-        let providers = self.providers(&cache, now);
-        let next_poll_after_s = if self.settings.gtfs_rt_key.is_some()
-            && cards.iter().any(|card| {
-                gtfs_realtime::PROVIDERS.contains(&card.provider_id.as_str())
-                    && card.state == "loading"
-            }) {
-            5
-        } else {
-            30
+            card.set(
+                CardState::Removed,
+                "This saved stop has been removed. Choose a replacement.",
+            );
+            return card;
         };
-        BoardResponse {
-            schema_version: 1,
-            server_time: now,
-            next_poll_after_s,
-            catalog_version: cache.catalog.version.clone(),
-            cards,
-            attributions: vec![
-                "Data provided by Chicago Transit Authority".into(),
-                "This independent app is not affiliated with CTA, Metra or Divvy.".into(),
-                format!(
-                    "Not sponsored or operated by Metra. Station snapshot: {}.",
-                    cache.catalog.version
+        match p.provider_id {
+            ProviderId::Divvy if self.settings.divvy_enabled => {
+                if let Some(st) = view.stations.get(&p.source_id) {
+                    card.observation(
+                        st.freshness.clone(),
+                        now,
+                        false,
+                        view.failed.contains_key(&ProviderId::Divvy),
+                    );
+                    if card.state != CardState::Unavailable {
+                        let mut a = st.availability.clone();
+                        if p.direction.as_deref() == Some("Virtual station") {
+                            a.docks = None;
+                        }
+                        if a.rental_state != "available" {
+                            card.message = Some("Rentals are unavailable or unconfirmed.".into());
+                        }
+                        card.availability = Some(a);
+                    }
+                } else {
+                    waiting(&mut card, view);
+                }
+            }
+            ProviderId::CtaBus | ProviderId::CtaRail if self.settings.gtfs_rt_key.is_some() => {
+                cta_card(&mut card, s, view, now)
+            }
+            id => match (
+                view.schedules.feed(id),
+                Operator::provider(id).and_then(|op| view.imports.get(&op)),
+            ) {
+                (Some(feed), _) => feed.fill_card(&mut card, s, now),
+                (_, Some(ImportState::Loading)) => {
+                    card.set(CardState::Loading, "Downloading published schedules.")
+                }
+                (_, Some(ImportState::Unavailable)) => card.set(
+                    CardState::Unavailable,
+                    "Timetable unavailable. Retrying automatically.",
                 ),
-            ],
-            providers,
+                _ => card.set(CardState::NotConnected, "This provider is not connected."),
+            },
         }
+        card
     }
-}
-
-fn fill_cta_card(card: &mut BoardCard, cache: &Cache, selection: &Selection, now: DateTime<Utc>) {
-    let Some(snapshot) = &cache.cta else {
-        if let Some(message) = cache.failed.get(&card.provider_id) {
-            card.state = "unavailable".into();
-            card.message = Some((*message).into());
+    fn vehicles(
+        &self,
+        view: &Cache,
+        r: &VehicleRule,
+        origin: Option<Origin>,
+        now: DateTime<Utc>,
+    ) -> BoardCard {
+        let mut card = BoardCard::placeholder(&r.id, None);
+        card.kind = "vehicles".into();
+        card.provider_id = ProviderId::Divvy;
+        card.title = if r.vehicle_type == "scooter" {
+            "Nearby scooters"
         } else {
-            card.state = "loading".into();
-            card.message = Some("Loading CTA GTFS Realtime predictions.".into());
-        }
-        return;
-    };
-    if card.provider_id == "cta_rail" && !snapshot.rail_mapped {
-        card.state = if cache.schedule_refreshing
-            || cache
-                .schedules
-                .feed("cta_rail")
-                .is_some_and(|feed| !feed.rail_platforms.is_empty())
-        {
-            "loading"
-        } else {
-            "unavailable"
+            "Nearby electric bikes"
         }
         .into();
-        card.message = Some(
-            "Waiting for CTA's timetable to match live platform updates to this station.".into(),
+        card.subtitle = format!("Within {} m", r.radius_m);
+        if !self.settings.divvy_enabled {
+            card.set(CardState::NotConnected, "Shared mobility is disabled.");
+            return card;
+        }
+        let Some(f) = &view.vehicles_freshness else {
+            waiting(&mut card, view);
+            return card;
+        };
+        if let Some(origin) = origin.filter(|_| f.expires_at > now) {
+            for v in view
+                .vehicles
+                .iter()
+                .filter(|v| v.freshness.stale_at > now && v.vehicle_type == r.vehicle_type)
+            {
+                let distance = distance_m(origin, v.lat, v.lon);
+                if distance > f64::from(r.radius_m) {
+                    continue;
+                }
+                let pos = card
+                    .vehicles
+                    .partition_point(|other| other.distance_m <= distance);
+                if pos < r.limit {
+                    let mut v = v.clone();
+                    v.distance_m = distance;
+                    card.vehicles.insert(pos, v);
+                    card.vehicles.truncate(r.limit);
+                }
+            }
+        }
+        card.observation(
+            f.clone(),
+            now,
+            card.vehicles.is_empty(),
+            view.failed.contains_key(&ProviderId::Divvy),
         );
+        card
+    }
+}
+enum CatalogChange {
+    Schedule(Operator, Arc<Feed>),
+    Stations(Vec<Place>),
+}
+fn waiting(card: &mut BoardCard, view: &Cache) {
+    match view.failed.get(&card.provider_id) {
+        Some(msg) => card.set(CardState::Unavailable, *msg),
+        None => card.set(CardState::Loading, "Loading shared provider observations."),
+    }
+}
+fn cta_card(card: &mut BoardCard, selection: &Selection, view: &Cache, now: DateTime<Utc>) {
+    let Some(live) = &view.cta else {
+        waiting(card, view);
+        return;
+    };
+    if card.provider_id == ProviderId::CtaRail && !live.rail_mapped {
+        card.set(CardState::Loading, "Waiting for CTA platform mappings.");
         return;
     }
-
-    let mut freshness = snapshot.freshness.clone();
-    freshness.update(now);
-    let mut direction_counts = HashMap::new();
-    card.events = snapshot
+    let events = live
         .stops
         .get(&selection.place_id)
         .into_iter()
         .flatten()
-        .filter(|event| {
-            event.freshness.expires_at > now
-                && event
-                    .expected_at
-                    .is_some_and(|time| time >= now - ChronoDuration::seconds(30))
-                && selection
-                    .route
-                    .as_ref()
-                    .is_none_or(|route| *route == event.route)
+        .filter(|e| {
+            e.freshness.expires_at > now
+                && e.time.instant() >= now - ChronoDuration::seconds(30)
+                && selection.route.as_ref().is_none_or(|r| r == &e.route)
                 && selection
                     .destination
                     .as_ref()
-                    .is_none_or(|destination| destination.eq_ignore_ascii_case(&event.destination))
+                    .is_none_or(|s| s.eq_ignore_ascii_case(&e.destination))
         })
-        .filter(|event| {
-            let count = direction_counts
-                .entry((&event.route, &event.destination))
-                .or_insert(0);
-            *count += 1;
-            *count <= selection.limit.max(2)
-        })
-        .take(100)
         .cloned()
-        .map(|mut event| {
-            event.freshness.update(now);
-            event
-        })
-        .collect();
-    card.state = match freshness.state.as_str() {
-        "unavailable" => "unavailable",
-        "stale" => "stale",
-        _ if card.events.is_empty() => "empty",
-        _ => "ready",
-    }
-    .into();
-    card.freshness = Some(freshness);
-    if card.state == "empty" {
-        let mut scheduled = BoardCard::placeholder(&selection.id, None);
-        if let Some(feed) = cache.schedules.feed(&card.provider_id) {
-            feed.fill_card(&mut scheduled, selection, now);
-        }
-        card.message = Some(if scheduled.state == "empty" {
-            let route = selection
-                .route
-                .as_deref()
-                .map(|route| format!(" for {route}"))
-                .unwrap_or_default();
-            format!("CTA's timetable shows no departures{route} at this stop in the next 3 hours.")
-        } else {
-            "CTA has no live predictions for this selection. Service may still be running.".into()
+        .map(|mut e| {
+            e.freshness.update(now);
+            e
         });
-    }
-}
-
-fn unavailable_or_loading(card: &mut BoardCard, cache: &Cache, provider: &str) {
-    if let Some(message) = cache.failed.get(provider) {
-        card.state = "unavailable".into();
-        card.message = Some((*message).into());
-    } else {
-        card.state = "loading".into();
+    card.events = selection.limit_events(events).collect();
+    card.observation(
+        live.freshness.clone(),
+        now,
+        card.events.is_empty(),
+        view.failed.contains_key(&card.provider_id),
+    );
+    if card.state == CardState::Empty {
+        let mut scheduled = BoardCard::placeholder(&selection.id, None);
+        if let Some(f) = view.schedules.feed(card.provider_id) {
+            f.fill_card(&mut scheduled, selection, now);
+        }
         card.message = Some(
-            "Loading live data. The shared collector refreshes in up to 30–60 seconds.".into(),
+            if scheduled.state == CardState::Empty {
+                "CTA's timetable shows no departures for this selection in the next 3 hours."
+            } else {
+                "CTA has no live predictions for this selection. Service may still be running."
+            }
+            .into(),
         );
     }
 }
-
-pub fn start_collectors(state: AppState) {
-    if let Some(key) = &state.settings.gtfs_rt_key {
-        tokio::spawn(gtfs_realtime::collect(state.clone(), key.clone()));
+pub fn collectors(state: AppState) -> tokio::task::JoinSet<Result<(), Error>> {
+    let mut tasks = tokio::task::JoinSet::new();
+    if let Some(key) = state.settings.gtfs_rt_key.clone() {
+        let app = state.clone();
+        tasks.spawn(async move {
+            gtfs_realtime::collect(app, key).await;
+            Ok(())
+        });
     }
     if state.settings.divvy_enabled {
-        tokio::spawn(divvy_loop(state.clone()));
+        let app = state.clone();
+        tasks.spawn(async move {
+            divvy_loop(app).await;
+            Ok(())
+        });
     }
-    tokio::spawn(async move {
+    tasks.spawn(crate::schedule::refresh::run(
+        state.clone(),
+        state.data_dir.clone(),
+    ));
+    tasks.spawn(async move {
         loop {
-            tokio::time::sleep(Duration::from_secs(30)).await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
             state.cache.write().await.cleanup(Utc::now());
         }
     });
-}
-
-#[derive(Default)]
-struct GbfsFeed {
-    url: Option<Url>,
-    next: Option<DateTime<Utc>>,
-    pending_next: Option<DateTime<Utc>>,
-    value: Option<Value>,
-}
-async fn update_feed(
-    state: &AppState,
-    feed: &mut GbfsFeed,
-    fallback: Option<&str>,
-    now: DateTime<Utc>,
-) -> Result<bool, FeedError> {
-    if feed.next.is_some_and(|time| time > now) {
-        return Ok(false);
-    }
-    let url = feed
-        .url
-        .clone()
-        .or_else(|| fallback.and_then(|s| Url::parse(s).ok()))
-        .ok_or_else(FeedError::invalid)?;
-    let root = transport::json(&state.client, url, 12_000_000).await?;
-    let (_, ttl) = gbfs_meta(&root, now)?;
-    feed.pending_next = Some(now + ChronoDuration::seconds(ttl as i64));
-    feed.value = Some(root);
-    Ok(true)
-}
-async fn divvy_loop(state: AppState) {
-    let mut discovery = GbfsFeed::default();
-    let mut feeds = HashMap::<&str, GbfsFeed>::new();
-    let mut types = HashMap::new();
-    let mut failures = 0_u32;
-    loop {
-        let result = refresh_divvy(&state, &mut discovery, &mut feeds, &mut types).await;
-        let delay = match result {
-            Ok(()) => {
-                failures = 0;
-                state.cache.write().await.failed.remove("divvy");
-                15
-            }
-            Err(error) => {
-                failures = failures.saturating_add(1);
-                state
-                    .cache
-                    .write()
-                    .await
-                    .failed
-                    .insert("divvy".into(), error.message);
-                error
-                    .retry_after_s
-                    .unwrap_or(0)
-                    .max((30 * 2_u64.pow(failures.min(5))).min(900))
-            }
-        };
-        tokio::time::sleep(Duration::from_secs(delay)).await;
-    }
-}
-async fn refresh_divvy(
-    state: &AppState,
-    discovery: &mut GbfsFeed,
-    feeds: &mut HashMap<&'static str, GbfsFeed>,
-    types: &mut HashMap<String, String>,
-) -> Result<(), FeedError> {
-    let now = Utc::now();
-    if update_feed(
-        state,
-        discovery,
-        Some("https://gbfs.divvybikes.com/gbfs/2.3/gbfs.json"),
-        now,
-    )
-    .await?
-    {
-        let root = discovery.value.as_ref().ok_or_else(FeedError::invalid)?;
-        let advertised = root["data"]["en"]["feeds"]
-            .as_array()
-            .ok_or_else(FeedError::invalid)?;
-        for name in [
-            "system_information",
-            "station_information",
-            "station_status",
-            "free_bike_status",
-            "vehicle_types",
-        ] {
-            let raw_url = advertised
-                .iter()
-                .find(|v| v["name"] == name)
-                .and_then(|v| v["url"].as_str())
-                .ok_or_else(FeedError::invalid)?;
-            let url = Url::parse(raw_url).map_err(|_| FeedError::invalid())?;
-            if !transport::allowed_url(&url)
-                || !matches!(
-                    url.host_str(),
-                    Some("gbfs.lyft.com" | "gbfs.divvybikes.com")
-                )
-                || !url.path().contains("/chi/")
-            {
-                return Err(FeedError::invalid());
-            }
-            let feed = feeds.entry(name).or_default();
-            if feed.url.as_ref() != Some(&url) {
-                feed.next = None;
-                feed.url = Some(url);
-            }
-        }
-        discovery.next = discovery.pending_next.take();
-    }
-    for name in ["system_information", "vehicle_types", "station_information"] {
-        let feed = feeds.get_mut(name).ok_or_else(FeedError::invalid)?;
-        if !update_feed(state, feed, None, now).await? {
-            continue;
-        }
-        let root = feed.value.as_ref().ok_or_else(FeedError::invalid)?;
-        match name {
-            "system_information" => {
-                if root["data"]["system_id"] != "lyft_chi"
-                    || root["data"]["timezone"] != "America/Chicago"
-                {
-                    return Err(FeedError::invalid());
-                }
-                // Current metadata omits license_url. The adapter remains an explicit
-                // operator opt-in against the provider's published data terms.
-            }
-            "vehicle_types" => {
-                *types = parse_types(root)?;
-            }
-            "station_information" => {
-                let stations = parse_stations(root)?;
-                if stations.is_empty() {
-                    return Err(FeedError::invalid());
-                }
-                let mut cache = state.cache.write().await;
-                cache.catalog.places.retain(|p| p.provider_id != "divvy");
-                cache.catalog.places.extend(stations);
-                cache.catalog.places.sort_by(|a, b| a.id.cmp(&b.id));
-                let mut hash = 14695981039346656037_u64;
-                for byte in
-                    serde_json::to_vec(&cache.catalog.places).map_err(|_| FeedError::invalid())?
-                {
-                    hash ^= u64::from(byte);
-                    hash = hash.wrapping_mul(1099511628211);
-                }
-                cache.catalog.version = format!("{CATALOG_VERSION}-{hash:016x}");
-                cache.places = cache
-                    .catalog
-                    .places
-                    .iter()
-                    .map(|p| (p.id.clone(), p.clone()))
-                    .collect();
-            }
-            _ => unreachable!(),
-        }
-        feed.next = feed.pending_next.take();
-    }
-    let has_demand = state
-        .cache
-        .read()
-        .await
-        .divvy_demand
-        .is_some_and(|t| t > now - ChronoDuration::minutes(5));
-    if !has_demand {
-        return Ok(());
-    }
-    for name in ["station_status", "free_bike_status"] {
-        let feed = feeds.get_mut(name).ok_or_else(FeedError::invalid)?;
-        if !update_feed(state, feed, None, now).await? {
-            continue;
-        }
-        // Never retain raw individual-location payloads after normalization.
-        let root = feed.value.take().ok_or_else(FeedError::invalid)?;
-        if name == "station_status" {
-            let stations = parse_station_status(&root, types, now)?;
-            state.cache.write().await.stations = stations;
-        } else {
-            let vehicles = parse_vehicles(&root, types, now)?;
-            let (source, _) = gbfs_meta(&root, now)?;
-            let mut cache = state.cache.write().await;
-            cache.vehicles = vehicles;
-            cache.vehicles_freshness = Some(Freshness::new(now, Some(source), 90, 120));
-        }
-        feed.next = feed.pending_next.take();
-    }
-    Ok(())
+    tasks
 }
 
 pub async fn geocode(state: &AppState, query: &str) -> Result<Value, FeedError> {
@@ -737,4 +566,145 @@ pub async fn geocode(state: &AppState, query: &str) -> Result<Value, FeedError> 
     Ok(
         json!({"candidates":candidates,"message":if candidates.is_empty() { "No matching Chicago-area address. Try another address or move the map pin." } else { "Confirm the entrance location before saving." }}),
     )
+}
+
+struct GbfsSource {
+    url: Url,
+    next: DateTime<Utc>,
+}
+struct Received {
+    body: Value,
+    next: DateTime<Utc>,
+}
+impl GbfsSource {
+    async fn fetch(
+        &self,
+        state: &AppState,
+        now: DateTime<Utc>,
+    ) -> Result<Option<Received>, FeedError> {
+        if self.next > now {
+            return Ok(None);
+        }
+        let body = transport::json(&state.client, self.url.clone(), 12_000_000).await?;
+        let (_, ttl) = gbfs_meta(&body, now)?;
+        Ok(Some(Received {
+            body,
+            next: now + ChronoDuration::seconds(ttl as i64),
+        }))
+    }
+}
+async fn divvy_loop(state: AppState) {
+    let mut discovery = GbfsSource {
+        url: Url::parse("https://gbfs.divvybikes.com/gbfs/2.3/gbfs.json").expect("constant URL"),
+        next: DateTime::UNIX_EPOCH,
+    };
+    let mut feeds = BTreeMap::new();
+    let mut types = HashMap::new();
+    let mut failures = 0u32;
+    loop {
+        let now = Utc::now();
+        let result = async {
+            let names = [
+                "system_information",
+                "vehicle_types",
+                "station_information",
+                "station_status",
+                "free_bike_status",
+            ];
+            if let Some(data) = discovery.fetch(&state, now).await? {
+                let items = data.body["data"]["en"]["feeds"]
+                    .as_array()
+                    .ok_or_else(FeedError::invalid)?;
+                for name in names {
+                    let url = items
+                        .iter()
+                        .find(|x| x["name"] == name)
+                        .and_then(|x| x["url"].as_str())
+                        .and_then(|s| Url::parse(s).ok())
+                        .filter(|u| {
+                            transport::allowed_url(u)
+                                && matches!(
+                                    u.host_str(),
+                                    Some("gbfs.lyft.com" | "gbfs.divvybikes.com")
+                                )
+                                && u.path().contains("/chi/")
+                        })
+                        .ok_or_else(FeedError::invalid)?;
+                    if !feeds.get(name).is_some_and(|f: &GbfsSource| f.url == url) {
+                        feeds.insert(
+                            name,
+                            GbfsSource {
+                                url,
+                                next: DateTime::UNIX_EPOCH,
+                            },
+                        );
+                    }
+                }
+                discovery.next = data.next;
+            }
+            let dynamic = active(state.demand.lock().await.divvy, now);
+            for name in names.into_iter().take(if dynamic { 5 } else { 3 }) {
+                let feed = feeds.get_mut(name).ok_or_else(FeedError::invalid)?;
+                let Some(data) = feed.fetch(&state, now).await? else {
+                    continue;
+                };
+                let body = &data.body;
+                match name {
+                    "system_information"
+                        if body["data"]["system_id"] != "lyft_chi"
+                            || body["data"]["timezone"] != "America/Chicago" =>
+                    {
+                        return Err(FeedError::invalid());
+                    }
+                    "vehicle_types" => types = parse_types(body)?,
+                    "station_information" => {
+                        let places = parse_stations(body)?;
+                        if places.is_empty() {
+                            return Err(FeedError::invalid());
+                        }
+                        state
+                            .publish(CatalogChange::Stations(places))
+                            .await
+                            .map_err(|_| FeedError::invalid())?;
+                    }
+                    "station_status" => {
+                        let stations = parse_station_status(body, &types, now)?;
+                        state.cache.write().await.stations = Arc::new(stations);
+                    }
+                    "free_bike_status" => {
+                        let vehicles = parse_vehicles(body, &types, now)?;
+                        let (observed, _) = gbfs_meta(body, now)?;
+                        let mut c = state.cache.write().await;
+                        c.vehicles = Arc::new(vehicles);
+                        c.vehicles_freshness = Some(Freshness::new(now, Some(observed), 90, 120));
+                    }
+                    _ => {}
+                }
+                feed.next = data.next;
+            }
+            Ok(())
+        }
+        .await;
+        let delay = match result {
+            Ok(()) => {
+                failures = 0;
+                state.cache.write().await.failed.remove(&ProviderId::Divvy);
+                15
+            }
+            Err(err) => {
+                failures += 1;
+                state
+                    .cache
+                    .write()
+                    .await
+                    .failed
+                    .insert(ProviderId::Divvy, err.message);
+                err.retry_after_s
+                    .unwrap_or(0)
+                    .max(30 << failures.min(5))
+                    .min(86400)
+            }
+        };
+        tokio::time::sleep(Duration::from_secs(delay)).await;
+    }
 }

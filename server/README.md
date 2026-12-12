@@ -16,10 +16,25 @@ cargo run --manifest-path server/Cargo.toml --bin near-and-next-server
 | `CTA_GTFS_RT_API_KEY` | CTA GTFS Realtime key for both bus and rail |
 | `GEOCODIO_API_KEY` | Geocodio v2 submitted-address search |
 | `DIVVY_ENABLED=true` | Explicit opt-in to public Divvy GBFS after reviewing applicable terms |
-| `BIND_ADDR` | Bind address; default `127.0.0.1:3001` |
+| `BIND_ADDR` | Explicit local override. Otherwise Railway `PORT` binds on all interfaces, with loopback port 3001 for local development. |
 | `STATIC_DIR` | Optional frontend build directory |
 
 No provider key is needed in the browser. Protomaps tiles are configured by the frontend and have separate tile-plan terms.
+
+## Railway setup
+
+Use this repository's root Dockerfile and `railway.toml`. One always-on service serves the built website and the API on the same domain. The image binds Railway's injected `PORT`, checks readiness at `/health/ready`, and drops to UID 10001 before starting the web process. An attached volume at **`/data`** is required by the Railway configuration. Start with at least 2 GiB of volume space for a pilot. Two editions, the downloaded ZIP and SQLite's temporary tables can coexist during a refresh. Measure peak disk usage before choosing a longer-term allocation.
+
+| Setting | First-release value |
+| --- | --- |
+| Runtime secrets | Set `CTA_GTFS_RT_API_KEY` and `CTA_DAILY_BUDGET` to the allowance available for this service. A shared key needs headroom for its other users. A zero budget pauses acquisition. Remove the CTA key to switch CTA cards to published schedules. |
+| Files | The image sets `DATA_DIR=/data`, `SQLITE_TMPDIR=/data` and `STATIC_DIR=/app/dist`. |
+| Optional providers | Public builds default to transit only. Address search requires both `GEOCODIO_API_KEY` and a positive `GEOCODIO_DAILY_BUDGET`. Enabling shared mobility requires the server flag and the public `VITE_DIVVY_ENABLED=true` build argument. |
+| Map | Supply the origin-restricted public `VITE_PROTOMAPS_API_KEY` at build time, or use `VITE_MAP_STYLE_URL` plus the style's HTTPS origins in the runtime `MAP_ORIGINS` allowlist. Stop names, times and routes remain available without tiles. |
+| Ingress | Keep one replica and use HTTPS. Set `TRUST_RAILWAY_EDGE=true` only with Railway as the exclusive trusted ingress. The global request budget applies independently of client identity. |
+| Acceptance | Check `/health/ready` for HTTP readiness, then check operator coverage and sources in `/api/v1/capabilities` and request a real board. A ready HTTP server can still be downloading its first timetable. |
+
+For local container testing, build with `docker build -t chicago-display .` and run `docker run --rm -p 127.0.0.1:8080:8080 -v chicago-display-data:/data chicago-display`. The first cold start fetches public timetables. A live Railway deployment and a prolonged kiosk soak are separate release checks. [Railway volumes](https://docs.railway.com/volumes) · [Railway configuration schema](https://railway.com/railway.schema.json)
 
 ## What works
 
@@ -30,11 +45,11 @@ No provider key is needed in the browser. Protomaps tiles are configured by the 
 - `POST /api/v1/geocode`: `{ "query": "222 W Merchandise Mart Plaza, Chicago" }`; optional Geocodio, five bounded Chicago-area results. Manual map/location setup remains available without it.
 - `/health/live` and `/health/ready`: process and embedded-catalog readiness, independent of optional upstream outages.
 
-The first CTA board query wakes the collector. It fetches one systemwide Trip Updates snapshot at most every 30 seconds while demand remains active. Multiple boards share the snapshot. Demand expires after five minutes of inactivity. The steady-state ceiling is 2,880 requests per day per process, subject to the account quota.
+The first CTA board query wakes the collector. It fetches one systemwide Trip Updates snapshot at most every 30 seconds while demand remains active. Multiple boards share the snapshot. Demand expires after five minutes of inactivity. The default ceiling is 2,880 attempts in any rolling 24 hours, including restarts. Set the budget to match the issued key.
 
 Divvy metadata is fetched at startup when opted in. Dynamic station and free-vehicle feeds are fetched only during recent Divvy demand. Discovery and each child's TTL are respected (at least 60 seconds). Snapshots replace prior snapshots. Reserved, disabled, docked and unclassified individual vehicles are excluded. Type IDs are resolved from `vehicle_types`; classic, electric and scooter counts retain explicit zero versus unknown. Virtual stations do not advertise physical docks.
 
-Realtime transit and station observations become stale after 90 seconds and expire after 180 seconds, using the older of record and envelope timestamps. Individual vehicles are selectable only for 90 seconds and positions are removed from memory by the 120-second expiry policy and 30-second cleanup tick. Requests also run expiry cleanup. Provider failures retain observations within these limits and return partial boards. Expired observations retain timestamps while event and count data are cleared. Source clocks more than 30 seconds ahead are rejected. CTA GTFS Realtime timestamps use Unix seconds.
+Realtime transit and station observations become stale after 90 seconds and expire after 180 seconds, using the older of record and envelope timestamps. Individual vehicles are selectable only for 90 seconds and positions are removed from memory by the 120-second expiry policy and a one-second background cleanup tick. Provider failures retain observations within these limits and return partial boards. Expired observations retain timestamps while event and count data are cleared. Source clocks more than 30 seconds ahead are rejected. CTA GTFS Realtime timestamps use Unix seconds.
 
 ## Feed verification and limits
 
@@ -63,27 +78,18 @@ Source code is MIT; provider data is governed by the providers' terms. CTA data 
 
 ## Published schedules in Live mode
 
-The server automatically downloads official CTA and Metra GTFS feeds in the background on every startup, then every 24 hours. No API keys or manual import are needed. Start normally:
+The server reads the current per-operator SQLite editions from `DATA_DIR` (local default `server/data/runtime`). When the active file cannot be opened it tries the previous edition. A single background task checks each public feed when its daily validation is due, using HTTP validators and content hashes. It retries a failed operator after 15 minutes. Board requests never download or import a timetable.
+
+The server streams the ZIP to disk and passes local filenames to a child with an empty inherited environment. The child bounds CSV record, table and time budgets and builds indexes in a private directory. The parent opens the finished database read-only and checks service coverage, place count and minimum departures. Only the validated type can publish it. Atomic same-volume replacement keeps old readers on their edition. A CTA edition change invalidates its live join. Failed candidates leave the serving edition available through its real validity date.
+
+For a manual install with the server stopped, use official local archives.
 
 ```sh
-cargo run --release --manifest-path server/Cargo.toml --bin near-and-next-server
+cargo run --release --manifest-path server/Cargo.toml --bin import-schedules -- server/data/runtime cta /path/cta.zip
+cargo run --release --manifest-path server/Cargo.toml --bin import-schedules -- server/data/runtime metra /path/metra.zip
 ```
 
-A valid local cache is loaded immediately. Without one, the server still starts and transit cards display “Downloading published schedules” until the first import succeeds. A corrupt cache is rebuilt. Downloads, CSV parsing, validation and disk writes run outside board requests; CPU-heavy work uses a blocking worker. Successful refreshes replace the on-disk cache and activate the new schedule/catalog together in memory. Existing realtime snapshots, demand and Divvy station metadata are preserved.
-
-The generated `server/data/runtime/schedules.json` and downloaded timetable data are not committed to Git. `SCHEDULE_PATH` can point to a writable persistent-cache location; its parent directories are created automatically. Both operator archives must pass validation, including current service coverage, before the cache is replaced. A failed download, invalid feed or failed write retains the previous cache and running schedule, with retry after 15 minutes. Expired cached schedules remain unavailable rather than being extended. A first-run failure is reported on the board and retried automatically.
-
-Allow up to three minutes per download. CTA's September 2026 stop-times table is approximately 367 MB uncompressed; the combined index is approximately 118 MB on disk. The importer streams CSV rows. Allow several hundred MB of memory, including room for the previous index during refresh, and measure the host before sizing it. One schedule-refresh task runs per server process; use a single process per cache path.
-
-An optional CLI supports manual refresh or reproducible local-archive debugging:
-
-```sh
-cargo run --release --manifest-path server/Cargo.toml --bin import-schedules
-cargo run --release --manifest-path server/Cargo.toml --bin import-schedules -- /path/schedules.json /path/cta.zip /path/metra.zip
-SCHEDULE_PATH=/path/schedules.json cargo run --release --manifest-path server/Cargo.toml --bin near-and-next-server
-```
-
-Manual imports validate references, calendars, time ranges, archive/table size limits and minimum mapped coverage, then atomically replace the artifact. Restart to load a manual import immediately; background updates activate without a restart. The server always attempts a fresh official download on startup, including when a custom cache path is configured.
+**Upgrading a JSON-cache installation.** Seed the SQLite files alongside the old artifact or allow one cold import before sending traffic. Keep the old binary and JSON file until the new board returns covered departures for both operators. The previous release can then be restored with its original `SCHEDULE_PATH`. SQLite timetable files and `usage.sqlite` are private runtime files. The latter stores provider names and attempt times to enforce rolling daily budgets over restarts.
 
 With a CTA GTFS Realtime key, bus and rail cards show live predictions. An empty live card can report whether the current timetable has departures within the next three hours. Published CTA departure times are displayed when the key is absent.
 
@@ -103,4 +109,4 @@ cargo clippy --manifest-path server/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path server/Cargo.toml
 ```
 
-The tests use synthetic provider-shaped fixtures, never production vehicle-location archives, and make no provider network calls. They exercise DST/midnight conversion, source age and expiry, schedule/fault/delay flags, mixed/unknown station counts, vehicle eligibility, full-snapshot replacement, partial outages, bounded shared demand, nearest ranking, API bounds and secret-safe failures. Schedule tests additionally cover calendar exceptions, previous-day service, GTFS DST semantics, platform joins, pickup restrictions, frequency handling, missing times, coverage expiry, realtime precedence, first-run loading, hot replacement, corrupt-cache recovery, and retention after download/validation/write failures. Realtime GTFS cancellation joins are not implemented.
+The tests use synthetic provider-shaped fixtures, never production vehicle-location archives, and make no provider network calls. They exercise DST/midnight conversion, source age and expiry, schedule/fault/delay flags, mixed/unknown station counts, vehicle eligibility, full-snapshot replacement, partial outages, bounded shared demand, nearest ranking, API bounds and secret-safe failures. Schedule tests additionally cover calendar exceptions, previous-day service, GTFS DST semantics, platform joins, pickup restrictions, frequency handling, missing times, coverage expiry, realtime precedence, first-run loading, hot replacement, corrupt-cache recovery, and retention after download/validation/write failures. A binary fixture exercises canceled trips, skipped and no-data calls, drop-off restrictions and delay-only predictions.

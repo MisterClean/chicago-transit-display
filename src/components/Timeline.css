@@ -1,0 +1,56 @@
+.view-timeline { --grid: 12% 25% auto; --inset: 4.4cqw; }
+.view-timeline.has-later { --grid: 12% 25% auto 12%; }
+.view-timeline .board-columns > :nth-child(2) { text-align: start; }
+.view-timeline .arrival-row { grid-template-columns: var(--grid); grid-template-rows: 1fr 1fr; }
+.view-timeline .line-badge { grid-row: 1 / 3; font-size: min(.66em, 1.88cqw); }
+.view-timeline .arrival-destination { align-self: end; grid-area: 1 / 2; font-size: .82em; }
+.view-timeline .stop-copy { align-self: start; grid-area: 2 / 2; font-size: .79em; margin-top: .18em; }
+.view-timeline .arrival-row .stop-detail { display: none; }
+.view-timeline .card-footer { font-size: max(.46em, 10px); margin-top: .16em; }
+.ticks, .track { margin-inline: var(--inset); position: relative; }
+.ticks { display: flex; justify-content: space-between; letter-spacing: .05em; }
+.ticks span { width: 0; white-space: nowrap; display: flex; justify-content: center; }
+.ticks :first-child { color: var(--highlight); }
+.track {
+  grid-area: 1 / 3 / 3 / 4; height: 100%; font-size: min(.78em, 2.38cqw);
+  border-inline: 1px solid var(--rule); background-image: linear-gradient(to right, var(--rule) 1px, transparent 1px);
+  background-size: calc(100% / 6) 100%;
+}
+.track-rail { position: absolute; top: 73%; left: 0; right: 0; height: max(3px,.16em); transform: translateY(-50%); background: color-mix(in srgb, var(--line) 80%, var(--text)); border-radius: 1em; }
+.track-point { position: absolute; left: var(--point); top: 73%; transform: translate(-50%, -50%); border-radius: 50%; width: .64em; height: .64em; background: var(--text); box-shadow: 0 0 0 .12em var(--bg); }
+.track-point .arrival-time { position: absolute; bottom: 132%; left: 50%; transform: translateX(-50%); flex-wrap: nowrap; }
+.track-point:nth-child(2) { background: var(--highlight); color: var(--highlight); }
+.track-point .arrival-time small { position: absolute; top: 158%; left: 50%; transform: translateX(-50%); }
+.track-point .arrival-time small + small { display: none; }
+.track-cluster, .track-exceptions, .beyond { display: flex; align-items: center; gap: .2em .72em; flex-wrap: wrap; }
+.track-exceptions { font-size: .7em; grid-area: 1 / 3 / 3 / -1; }
+.track-cluster { position: absolute; inset: 0 -2cqw 40%; justify-content: center; font-size: .86em; }
+.track-cluster > :first-child { color: var(--highlight); }
+.beyond { grid-area: 1 / 4 / 3 / 5; flex-direction: column; align-items: flex-end; font-size: .69em; color: var(--muted-bright); }
+.beyond .arrival-time.absolute { font-size: .91em; }
+.beyond:has(> :nth-child(3)) { font-size: .49em; }
+@container (max-width: 900px) {
+  .view-timeline .timeline-axis, .view-timeline .arrival-row { grid-template-columns: 15% 27% auto; }
+  .view-timeline.has-later .timeline-axis, .view-timeline.has-later .arrival-row { grid-template-columns: 15% 27% auto 14%; }
+  .view-timeline .line-badge { font-size: 2.32cqw; }
+  .view-timeline .arrival-destination { font-size: .7em; }
+  .view-timeline .stop-copy { font-size: .74em; }
+  .beyond { font-size: .58em; }
+  .ticks span:nth-child(even) { display: none; }
+}
+@container (max-width: 550px) {
+  .view-timeline .timeline-axis, .view-timeline .arrival-row { grid-template-columns: 24% auto; }
+  .view-timeline.has-later .timeline-axis, .view-timeline.has-later .arrival-row { grid-template-columns: 24% auto 24%; }
+  .timeline-axis > span:nth-child(-n+2) { display: none; }
+  .view-timeline .line-badge { font-size: .7em; grid-area: 1 / 1; }
+  .view-timeline .arrival-row { padding-top: .4em; grid-template-rows: auto 1fr; min-height: 5.4em; }
+  .view-timeline .arrival-destination { font-size: 1em; grid-area: 1 / 2; align-self: center; }
+  .view-timeline .stop-copy { font-size: .92em; grid-area: 1 / 3; align-self: center; margin: 0; padding: 0; text-align: end; }
+  .track, .ticks { margin-inline: 7.6cqw; }
+  .track { grid-area: 2 / 1 / 3 / 3; font-size: 4cqw; max-height: 4.8em; }
+  .ticks { grid-column: 1 / 3; }
+  .track-exceptions { grid-area: 2 / 1 / 3 / -1; }
+  .beyond { grid-area: 2 / 3; font-size: .75em; }
+  .view-timeline:not(.has-later) .arrival-row { grid-template-columns: 24% 48% auto; }
+  .view-timeline:not(.has-later) .track { grid-column-end: 4; }
+}

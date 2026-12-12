@@ -107,7 +107,7 @@ test('a move selects nearby CTA, Metra, and Divvy stations and sends both vehicl
     ...demoCatalog.places.find(place => place.kind === kind)!,
     id: `nearby:${kind}`, name: `Nearby ${kind}`, lat: origin.lat + (index + 1) / 10000, lon: origin.lon,
   }));
-  const vehicleRules = [...defaultConfig.vehicle_rules, { id: 'nearby-scooters', provider_id: 'divvy', type: 'scooter', radius_m: 400, limit: 2 }] as const;
+  const vehicleRules = [defaultConfig.vehicle_rules[0], { id: 'nearby-scooters', provider_id: 'divvy', type: 'scooter', radius_m: 400, limit: 2 }] as const;
   await page.addInitScript(config => {
     localStorage.setItem('near-next:mode', 'live');
     localStorage.setItem('near-next:board:v1', JSON.stringify(config));

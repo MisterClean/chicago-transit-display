@@ -1,0 +1,12 @@
+id: rust-provider-client
+language: Rust
+severity: error
+message: Use the shared provider client so host checks, deadlines, byte limits and credential redaction apply.
+files:
+  - server/src/**/*.rs
+rule:
+  any:
+    - pattern: reqwest::get($URL)
+    - pattern: reqwest::blocking::get($URL)
+    - pattern: reqwest::Client::new()
+    - pattern: Client::new()

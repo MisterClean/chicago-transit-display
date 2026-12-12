@@ -12,6 +12,13 @@ describe('location suggestions', () => {
     expect(result.suggestions.map(item => item.id)).toEqual(['east', 'next-bus', 'bikes', 'rail']);
     expect(result.suggestedName).toBe('east');
   });
+  it('keeps the nearest stop in each direction for multiple Belmont bus routes', () => {
+    const stops = ['77W', '77E', '77W', '22S', '22N', '22N', '8S', '8N', '156W'].map((key, i) =>
+      ({ ...place(String(i), 'bus_stop', origin.lat + .0001 * i), direction: key.slice(-1), routes: [key.slice(0, -1)] }));
+    const result = nearbyLocationOptions(origin, stops);
+    expect(result.suggestions.map(stop => stop.id)).toEqual(['0', '1', '3', '4', '6', '7']);
+  });
+
   it('does not suggest distant stops or invent a neighborhood when the catalog has no local coverage', () => {
     expect(nearbyLocationOptions(origin, [place('downtown', 'rail_station', 41.89)])).toEqual({ suggestions: [], suggestedName: 'My neighborhood' });
   });

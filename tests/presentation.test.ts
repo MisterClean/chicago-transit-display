@@ -41,3 +41,9 @@ describe('map and list data presentation', () => {
     }
   });
 });
+
+it('advances to the following prediction as soon as the first one has passed', () => {
+  const events = createDemoBoard(defaultConfig, new Date(now)).cards[0].events;
+  const justLeft = { ...events[0], expected_at: new Date(now - 1).toISOString() };
+  expect(departureGroups([justLeft, events[1]], now, 1)[0].events).toEqual([events[1]]);
+});

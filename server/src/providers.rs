@@ -101,7 +101,7 @@ pub fn parse_stations(root: &Value) -> Result<Vec<Place>, FeedError> {
         }
         result.push(Place {
             id: format!("divvy:shared_station:{sid}"),
-            provider_id: "divvy".into(),
+            provider_id: ProviderId::Divvy,
             source_id: sid,
             kind: "shared_station".into(),
             name: required(&r["name"])?,
@@ -233,7 +233,7 @@ pub fn parse_vehicles(
             t.min(source)
         };
         let freshness = Freshness::new(now, Some(record_time), 90, 120);
-        if freshness.state == "unavailable" {
+        if freshness.state == Age::Unavailable {
             continue;
         }
         result.push(Vehicle {

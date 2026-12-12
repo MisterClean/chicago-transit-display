@@ -1,0 +1,82 @@
+:root { --bike: #53dcc6; --scooter: #ffac68; }
+.divvy-shelf { flex-shrink: 0; container: shelf / inline-size; min-width: 0; }
+.divvy-group { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; border: 1px solid var(--border); border-radius: .55rem; background: var(--surface); }
+.map-section { display: flex; flex-direction: column; gap: clamp(10px,1vw,32px); }
+.map-section .neighborhood-map { flex: 1; min-height: 0; }
+.map-section .mobility-map-container { min-height: 0; }
+.map-hidden .divvy-shelf { margin-block: .45rem .75rem; }
+.divvy-group .divvy-card {
+  font-size: clamp(14px, min(2.76cqw * var(--text-scale), 2.35vh * var(--text-scale), 2.98cqw, 3vh), 3rem);
+  line-height: 1.2; padding: .72em .85em; border: 0; gap: .45em;
+}
+.divvy-group .divvy-card + .divvy-card { border-left: 1px solid var(--border); }
+.divvy-heading, .dock-distance, .bearing, .vehicle-row { display: flex; align-items: center; }
+.divvy-heading { font-weight: 700; gap: .42em; letter-spacing: -.025em; }
+.divvy-heading svg { width: 1.6em; height: 1.6em; }
+.divvy-card h3 { font: inherit; }
+.divvy-status, .dock-info, .divvy-card small { font-size: max(12px, .82em); color: var(--muted-bright); }
+.dock-info h3 { color: var(--text); font-weight: 600; }
+.dock-distance { margin-top: .2em; gap: .4em; }
+.bearing { gap: .16em; white-space: nowrap; }
+.bearing svg { height: 1.13em; width: 1.13em; stroke-width: 2.4; }
+.divvy-card .availability-counts {
+  display: flex; flex-wrap: wrap; align-items: baseline; font-size: max(.73em, 12px); color: var(--muted-bright); margin: 0; justify-content: start;
+  align-content: flex-start; gap: .3em .78em; line-height: 1.15; flex: 0;
+}
+.divvy-card .availability-counts span { white-space: nowrap; }
+.divvy-card .availability-counts strong { color: var(--text); font-size: 1.42em; }
+.divvy-card small { color: var(--highlight); font-weight: 570; }
+.rides { display: grid; grid-template-columns: minmax(0,1fr); gap: .34em; align-content: start; font-variant-numeric: tabular-nums; }
+.rides .vehicle-row { gap: .52em; flex-wrap: wrap; row-gap: .06em; font-size: .92em; font-weight: 650; }
+.rides .bearing { font-size: .86em; color: var(--muted-bright); margin-left: auto; min-width: 3.05em; }
+.ride-street { color: var(--muted); font-size: max(.8em, 12px); font-weight: 490; flex-basis: 100%; }
+.ride-code { display: inline-grid; place-items: center; font-weight: 800; background: var(--bike); color: #0b2327; border-radius: .3em; font-size: .85em; width: 2.35em; height: 1.72em; }
+.divvy-scooter .ride-code, .ride-code.is-scooter { background: var(--scooter); color: #331803; }
+@container shelf (max-width: 940px) {
+  .vehicle-row .ride-street { display: none; }
+  .ride-caption { display: block; font-size: 12px; color: var(--muted-bright); }
+}
+@container shelf (max-width: 565px) {
+  .divvy-group { grid-template-columns: repeat(2, minmax(0,1fr)); grid-auto-flow: row; }
+  .divvy-group .divvy-card, .map-section .divvy-group .divvy-card { padding: .57em; font-size: 14px; }
+  .divvy-group .divvy-card .rides .bearing { font-size: 12px; }
+  .divvy-group .divvy-station, .divvy-group .divvy-card:only-child { grid-column: 1/-1; }
+  .divvy-group .divvy-station { gap: .15em 1em; display: grid; grid-template-columns: 1fr 1fr; align-items: center; }
+  .divvy-station .dock-info { grid-column: 1; }
+  .divvy-station .availability-counts, .divvy-station .divvy-status { grid-area: 1 / 2 / 3 / 3; }
+  .divvy-group .divvy-station + .divvy-card { border-left: none; }
+  .divvy-group:has(.divvy-station) .divvy-card:not(.divvy-station) { border-top: 1px solid var(--border); }
+  .rides .vehicle-row { gap: .28em; }
+}
+.board-divvy { flex: 1; align-items: center; }
+.board-divvy .divvy-card { display: grid; grid-template-columns: 1fr 2fr; align-items: center; }
+.board-divvy .divvy-card .rides { grid-column: 2; }
+
+.map-section .divvy-group .divvy-card { font-size: clamp(14px, min(2.77cqw * var(--text-scale),2.4vh * var(--text-scale), 2.94cqw), 2.5rem); }
+.map-section .divvy-card .rides .ride-street { display: none; }
+.map-section .ride-caption { display: block; font-size: max(12px,.74em); line-height: 1.25; color: var(--muted-bright); }
+.map-section .ride-caption b { font-weight: 650; color: var(--text); }
+.ride-caption { display: none; }
+.map-hidden .divvy-card .rides { gap: .55em; }
+.divvy-card .availability-counts .open-docks { flex-basis: 100%; }
+
+@media (max-height: 780px) {
+  .map-section .ride-caption { display: none; }
+}
+
+.ride-source { display: block; color: var(--muted); font-size: max(.66em,11px); letter-spacing: .01em; font-weight: 520; }
+
+.divvy-electric .divvy-heading svg, .divvy-scooter .divvy-heading svg {
+  background: var(--bike); color: #0b2327; border-radius: 50%; padding: .19em;
+}
+.divvy-scooter .divvy-heading svg { background: var(--scooter); color: #331803; }
+.divvy-group .divvy-station .divvy-heading svg { color: var(--muted-bright); }
+@container shelf (min-width: 941px) {
+  .ride-street { font-size: .85em; }
+  .map-hidden .rides .vehicle-row { flex-wrap: nowrap; }
+  .map-hidden .rides .bearing { margin-left: 0; }
+  .map-hidden .divvy-group .divvy-card { padding-block: .54em; }
+  .map-hidden .divvy-card .rides { gap: .29em; }
+  .map-hidden .ride-distance { min-width: 3.9em; white-space: nowrap; }
+  .map-hidden .ride-street { flex: 1; text-wrap: balance; }
+}

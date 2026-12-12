@@ -1,0 +1,8 @@
+id: rust-no-blocking-sleep
+language: Rust
+severity: error
+message: Use tokio::time::sleep in service tasks to leave the request executor available.
+files:
+  - server/src/**/*.rs
+rule:
+  pattern: std::thread::sleep($DELAY)

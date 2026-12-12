@@ -33,7 +33,7 @@ test('a new display uses backend availability and keeps unconnected transit prov
   await expect(page.getByLabel('Data mode')).toHaveValue('live');
   await expect(page.locator('.availability-counts strong')).toHaveText(['2', '4']);
   await expect(page.getByText('Provider not connected', { exact: true })).toHaveCount(3);
-  await expect(page.locator('.vehicle-row')).toHaveCount(3);
+  await expect(page.locator('.vehicle-row')).toHaveCount(6);
   await expect(page.locator('.arrival-time')).toHaveCount(0);
   await expect(page.getByText('DEMO DATA')).toHaveCount(0);
   expect(boardRequests).toBeGreaterThan(0);
@@ -71,11 +71,13 @@ test('mixed train schedules stay labeled in cards and map labels, and canceled b
   const card = page.getByRole('article', { name: 'Merchandise Mart, cta train' });
   await expect(card.locator('.arrival-time').last()).toContainText('Scheduled');
   await expect(card.locator('.arrival-time').first()).toContainText('min');
-  const bus = page.getByRole('article', { name: 'Orleans & Merchandise Mart, cta bus' });
+  const bus = page.getByRole('article', { name: 'Grand & Franklin, cta bus' });
   await expect(bus.locator('.arrival-time')).toHaveText(['Canceled', 'Skipped']);
   await expect(page.locator('.map-state')).toHaveCount(0, { timeout: 15_000 });
   const label = page.getByRole('button', { name: 'Merchandise Mart. Show stop details', exact: true });
-  await expect(label.locator('.map-times > span').last()).toContainText('Scheduled');
+  await label.click();
+  const details = page.getByRole('region', { name: 'Merchandise Mart details' });
+  await expect(details.locator('.map-times > span').last()).toContainText('Scheduled');
 });
 
 test('Live mode renders published schedules and keeps empty schedule cards labeled', async ({ page }) => {
@@ -106,9 +108,9 @@ test('Live mode renders published schedules and keeps empty schedule cards label
   await expect(page.getByLabel('Data mode')).toHaveValue('live');
   const rail = page.getByRole('article', { name: 'Merchandise Mart, cta train' });
   await expect(rail.locator('.arrival-time').first()).toHaveAccessibleName(/Scheduled/);
-  await expect(rail.locator('.card-footer')).toContainText('SCHEDULED');
+  await expect(rail.locator('.card-footer')).toContainText(['SCHEDULED', 'SCHEDULED']);
   await expect(rail).toContainText('Realtime not connected');
-  const bus = page.getByRole('article', { name: 'Orleans & Merchandise Mart, cta bus' });
+  const bus = page.getByRole('article', { name: 'Grand & Franklin, cta bus' });
   await expect(bus).toContainText('No scheduled departures');
   await expect(bus.locator('.card-footer')).toContainText('SCHEDULED');
   await expect(page.getByText('No live predictions', { exact: true })).toHaveCount(0);
