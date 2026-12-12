@@ -245,6 +245,12 @@ async fn quota_is_shared_across_connections_and_survives_restart() {
     assert_eq!(waits[0], 0);
     assert!(waits[1] > 86000);
     assert!(reserve(dir.clone(), "cta", 1, 0).await.unwrap() > 86000);
+    assert!(reserve(dir.clone(), "cta_positions", 1, 0).await.unwrap() > 86000);
+    assert_eq!(
+        reserve(dir.clone(), "cta_positions", 2, 60).await.unwrap(),
+        0
+    );
+    assert!(reserve(dir.clone(), "cta", 2, 0).await.unwrap() > 86000);
     assert!(reserve(dir.clone(), "geocode", 0, 0).await.unwrap() > 0);
     assert_eq!(reserve(dir, "geocode", 1, 0).await.unwrap(), 0);
 }

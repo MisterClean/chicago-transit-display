@@ -11,6 +11,10 @@ const icons = { rail_station: TramFront, bus_stop: BusFront, metra_station: Trai
 
 export function lineStyle(card: BoardCard, route: string, color?: string) {
   const fill = card.kind === 'bus_stop' ? '#3159af' : card.provider_id === 'divvy' ? '#45d6be' : routeColor(route, color);
+  return contrastStyle(fill);
+}
+
+export function contrastStyle(fill: string) {
   const [r, g, b] = fill.slice(1).match(/../g)!.map(hex => {
     const c = parseInt(hex, 16) / 255;
     return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;

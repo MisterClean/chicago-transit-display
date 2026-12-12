@@ -65,5 +65,12 @@ export function createDemoBoard(config: BoardConfig, now = new Date()): BoardRes
     ] : [{ lat: config.origin.lat + 0.0008, lon: config.origin.lon - 0.001, location_label: 'Near Kinzie & Wells' }, { lat: config.origin.lat - 0.0018, lon: config.origin.lon + 0.0006, location_label: 'Near Merchandise Mart' }, { lat: config.origin.lat + 0.0024, lon: config.origin.lon - 0.0018, location_label: 'Near Illinois & Orleans' }];
     cards.push({ id: rule.id, kind: 'vehicles', title: rule.type === 'scooter' ? 'Scooters nearby' : 'E-bikes nearby', subtitle: `Divvy · within ${formatDistance(rule.radius_m, config.preferences.distance_unit)}`, provider_id: 'divvy', state: 'ready', events: [], alerts: [], freshness: fresh(120), vehicles: locations.map((location, i) => ({ ...location, id: `demo-${rule.id}-${i}`, type: rule.type, distance_m: distanceMeters(config.origin, location), freshness: fresh(120) })).filter(v => v.distance_m <= rule.radius_m).slice(0, rule.limit) });
   }
-  return { schema_version: 1, server_time: now.toISOString(), next_poll_after_s: 30, catalog_version: demoCatalog.version, cards, providers, attributions: ['Demo data · illustrative arrivals and availability', sharedMobility ? 'Not affiliated with CTA, Metra, Divvy, or Lyft' : 'Independent of CTA and Metra'] };
+  const transit_positions = {
+    freshness: fresh(120),
+    vehicles: [
+      { id: 'demo-bus', provider_id: 'cta_bus' as const, route: '65', lat: 41.8916, lon: -87.6402, bearing: 270, freshness: fresh(120) },
+      { id: 'demo-train', provider_id: 'cta_rail' as const, route: 'Brown', lat: 41.8934, lon: -87.6339, bearing: 180, freshness: fresh(120) },
+    ],
+  };
+  return { transit_positions, schema_version: 1, server_time: now.toISOString(), next_poll_after_s: 30, catalog_version: demoCatalog.version, cards, providers, attributions: ['Demo data · illustrative arrivals and availability', sharedMobility ? 'Not affiliated with CTA, Metra, Divvy, or Lyft' : 'Independent of CTA and Metra'] };
 }

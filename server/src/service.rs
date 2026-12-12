@@ -104,7 +104,7 @@ impl Places {
             index,
         })
     }
-    fn get(&self, key: &str) -> Option<&Place> {
+    pub(crate) fn get(&self, key: &str) -> Option<&Place> {
         Some(&self.data.places[*self.index.get(key)?])
     }
 }
@@ -114,6 +114,7 @@ pub struct Cache {
     pub schedules: ScheduleStore,
     pub imports: BTreeMap<Operator, ImportState>,
     pub cta: Option<Arc<CtaSnapshot>>,
+    pub positions: Option<Arc<PositionSnapshot>>,
     pub stations: Arc<HashMap<String, StationSnapshot>>,
     pub vehicles: Arc<Vec<Vehicle>>,
     pub vehicles_freshness: Option<Freshness>,
@@ -132,6 +133,19 @@ impl Cache {
                 stops: HashMap::new(),
             });
         }
+        if let Some(snapshot) = self.positions.as_mut() {
+            if snapshot.freshness.expires_at <= now {
+                self.positions = None;
+            } else if snapshot
+                .vehicles
+                .iter()
+                .any(|v| v.freshness.expires_at <= now)
+            {
+                Arc::make_mut(snapshot)
+                    .vehicles
+                    .retain(|v| v.freshness.expires_at > now);
+            }
+        }
         if self.vehicles.iter().any(|v| v.freshness.expires_at <= now) {
             Arc::make_mut(&mut self.vehicles).retain(|v| v.freshness.expires_at > now);
         }
@@ -140,6 +154,7 @@ impl Cache {
 #[derive(Default)]
 pub struct Demand {
     pub cta: Option<DateTime<Utc>>,
+    pub positions: Option<DateTime<Utc>>,
     pub divvy: Option<DateTime<Utc>>,
 }
 pub fn active(seen: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
@@ -152,6 +167,7 @@ pub struct AppState {
     pub client: Client,
     pub demand: Arc<Mutex<Demand>>,
     pub(crate) cta_wake: Arc<Notify>,
+    pub(crate) positions_wake: Arc<Notify>,
     writer: Arc<Mutex<()>>,
     pub slots: Arc<Semaphore>,
     pub geocode_slots: Arc<Semaphore>,
@@ -167,6 +183,7 @@ impl AppState {
                 schedules: Default::default(),
                 imports: Default::default(),
                 cta: None,
+                positions: None,
                 stations: Default::default(),
                 vehicles: Default::default(),
                 vehicles_freshness: None,
@@ -175,6 +192,7 @@ impl AppState {
             client: transport::client()?,
             demand: Default::default(),
             cta_wake: Default::default(),
+            positions_wake: Default::default(),
             writer: Default::default(),
             slots: Arc::new(Semaphore::new(4)),
             geocode_slots: Arc::new(Semaphore::new(1)),
@@ -249,6 +267,7 @@ impl AppState {
             .try_acquire_owned()
             .map_err(|_| "Board readers are busy.")?;
         let view = self.cache.read().await.clone();
+        let mut waking_positions = false;
         {
             let mut demand = self.demand.lock().await;
             if self.settings.gtfs_rt_key.is_some()
@@ -262,6 +281,13 @@ impl AppState {
                     self.cta_wake.notify_one();
                 }
                 demand.cta = Some(now);
+                if query.include_positions && self.settings.cta_budget >= 2 {
+                    if !active(demand.positions, now) {
+                        waking_positions = true;
+                        self.positions_wake.notify_one();
+                    }
+                    demand.positions = Some(now);
+                }
             }
             if self.settings.divvy_enabled
                 && (!query.vehicle_rules.is_empty()
@@ -287,20 +313,39 @@ impl AppState {
                         .map(|r| state.vehicles(&view, r, query.origin, now)),
                 )
                 .collect();
-            let next_poll_after_s = if cards.iter().any(|c| c.state == CardState::Loading) {
-                5
-            } else if !cards.is_empty() && cards.iter().all(|c| c.schedule.is_some()) {
-                cards
-                    .iter()
-                    .flat_map(|c| &c.events)
-                    .map(|e| e.time.instant())
-                    .map(|t| (t - now).num_seconds().clamp(5, 300) as u32)
-                    .min()
-                    .unwrap_or(300)
-            } else {
-                30
-            };
+            let next_poll_after_s =
+                if waking_positions || cards.iter().any(|c| c.state == CardState::Loading) {
+                    5
+                } else if !cards.is_empty() && cards.iter().all(|c| c.schedule.is_some()) {
+                    cards
+                        .iter()
+                        .flat_map(|c| &c.events)
+                        .map(|e| e.time.instant())
+                        .map(|t| (t - now).num_seconds().clamp(5, 300) as u32)
+                        .min()
+                        .unwrap_or(300)
+                } else {
+                    30
+                };
+            let transit_positions = view
+                .positions
+                .as_deref()
+                .filter(|_| query.include_positions && state.settings.gtfs_rt_key.is_some())
+                .and_then(|snapshot| {
+                    gtfs_realtime::positions::for_board(snapshot, &query, &view.catalog, now)
+                });
+            let next_poll_after_s =
+                transit_positions
+                    .as_ref()
+                    .map_or(next_poll_after_s, |snapshot| {
+                        next_poll_after_s.min(gtfs_realtime::positions::poll_in(
+                            snapshot,
+                            now,
+                            state.settings.cta_budget,
+                        ))
+                    });
             BoardResponse {
+                transit_positions,
                 schema_version: 1,
                 server_time: now,
                 next_poll_after_s,
@@ -511,6 +556,12 @@ fn cta_card(card: &mut BoardCard, selection: &Selection, view: &Cache, now: Date
 pub fn collectors(state: AppState) -> tokio::task::JoinSet<Result<(), Error>> {
     let mut tasks = tokio::task::JoinSet::new();
     if let Some(key) = state.settings.gtfs_rt_key.clone() {
+        let app = state.clone();
+        let position_key = key.clone();
+        tasks.spawn(async move {
+            gtfs_realtime::positions::collect(app, position_key).await;
+            Ok(())
+        });
         let app = state.clone();
         tasks.spawn(async move {
             gtfs_realtime::collect(app, key).await;

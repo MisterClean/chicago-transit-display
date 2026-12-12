@@ -25,9 +25,15 @@ fn reserve_sync(
     let t = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let now = chrono::Utc::now().timestamp();
     t.execute("DELETE FROM attempt WHERE at<=?", [now - 86400])?;
+    // Both CTA feeds spend the same key's budget. Spacing is per feed.
+    let sibling = match source {
+        "cta" => "cta_positions",
+        "cta_positions" => "cta",
+        _ => source,
+    };
     let (count, first, last): (u32, i64, i64) = t.query_row(
-        "SELECT count(*),coalesce(min(at),0),coalesce(max(at),0) FROM attempt WHERE source=?",
-        [source],
+        "SELECT count(*),coalesce(min(at),0),coalesce(max(at) FILTER (WHERE source=?1),0) FROM attempt WHERE source IN (?1,?2)",
+        [source, sibling],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     let until = if count >= limit {

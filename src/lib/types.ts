@@ -10,7 +10,11 @@ export type BoardCard = { schedule?: ScheduleInfo; id: string; kind: PlaceKind |
 export type Selection = { id: string; place_id: string; route?: string; destination?: string; limit: number };
 export type VehicleRule = { id: string; provider_id: 'divvy'; type: 'electric' | 'scooter'; radius_m: number; limit: number };
 export type BoardQuery = { selections: Selection[]; vehicle_rules: VehicleRule[]; origin?: Origin };
-export type BoardResponse = { schema_version: 1; server_time: string; next_poll_after_s: number; catalog_version: string; cards: BoardCard[]; providers: Provider[]; attributions: string[] };
+export type TransitPosition = Origin & {
+  id: string; provider_id: 'cta_bus' | 'cta_rail'; route: string; bearing?: number; freshness: Freshness;
+};
+export type PositionSnapshot = { freshness: Freshness; vehicles: TransitPosition[] };
+export type BoardResponse = { transit_positions?: PositionSnapshot; schema_version: 1; server_time: string; next_poll_after_s: number; catalog_version: string; cards: BoardCard[]; providers: Provider[]; attributions: string[] };
 export type Capabilities = { schema_version: 1; catalog_version: string; providers: Provider[]; geocoding: boolean; limits: { max_cards: number; max_radius_m: number } };
 export type Catalog = { version: string; places: Place[]; coverage_note: string };
 export type GeocodeResponse = { candidates: (Origin & { label: string })[]; message?: string };

@@ -45,6 +45,9 @@ function belmontFixture(rush: boolean) {
     });
   }
   response.cards = [rail, ...buses, dock, bikes, scooters];
+  const { vehicles } = response.transit_positions!;
+  vehicles[0] = { ...vehicles[0], route: '77', lat: origin.lat, lon: origin.lon - .003 };
+  vehicles[1] = { ...vehicles[1], route: 'Red', lat: origin.lat + .003, lon: origin.lon };
   const places = response.cards.flatMap(card => card.place ?? []);
   const selections = response.cards.flatMap(card => card.place ? [{ id: card.id, place_id: card.place.id, limit: 2 }] : []);
   return { config: { ...defaultConfig, label: 'Belmont Station', origin, selections }, response, places };
@@ -86,7 +89,8 @@ for (const hub of cases) {
     await expect(page.locator('.arrival-row').first()).toBeVisible();
     if (live) {
       await expect(page.locator('.divvy-electric, .divvy-scooter')).toHaveCount(2);
-      console.log(hub.name, config.selections.length, 'pinned stops,', await page.locator('.vehicle-row').count(), 'fresh rides');
+      console.log(hub.name, config.selections.length, 'pinned stops,', await page.locator('.vehicle-row').count(), 'fresh rides,',
+        await page.locator('.map-transit.is-bus').count(), 'buses,', await page.locator('.map-transit.is-train').count(), 'trains');
     } else {
       await expect(page.locator('.map-vehicle')).toHaveCount(6);
       if (rush) {
@@ -96,12 +100,14 @@ for (const hub of cases) {
       await expect(page.locator('.divvy-scooter .ride-code')).toHaveText(['S1', 'S2', 'S3']);
       await expect(page.locator('.divvy-electric .ride-code')).toHaveText(['B1', 'B2', 'B3']);
     }
-    for (const [width, height] of [[1388, 819], [1280, 720], [960, 704], [1920, 1080], [1080, 1920]]) {
+    for (const [width, height] of [[1388, 819], [1280, 720], [960, 704], [1920, 1080], [1080, 1920], [3840, 2160]]) {
       await page.setViewportSize({ width, height });
       if (!live) {
         const markers = page.locator('.map-vehicle, .map-stop-label');
         await expect(markers).toHaveCount(config.selections.length + 6);
-        const overlap = () => markers.evaluateAll(items => {
+        await expect(page.locator('.map-transit.is-bus')).toHaveCount(1);
+        await expect(page.locator('.map-transit.is-train')).toHaveCount(1);
+        const overlap = () => page.locator('.map-marker, .position-key, .map-navigation, .map-layer-controls, .map-key').evaluateAll(items => {
           const rects = items.map(el => el.getBoundingClientRect());
           return rects.some((a, i) => rects.slice(i + 1).some(b =>
             a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top));

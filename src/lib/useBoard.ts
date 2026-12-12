@@ -49,6 +49,9 @@ export function useBoard() {
   const catalogVersion = useRef('');
   const query = useMemo(() => toBoardQuery(config), [config]);
   const queryKey = JSON.stringify(query);
+  // Map requests share the same departure snapshot. Toggling the map should
+  // neither clear predictions nor require sending a fixed board's coordinates.
+  const positions = config.preferences.show_map && query.selections.some(item => item.place_id.startsWith('cta:'));
   const [snapshotQueryKey, setSnapshotQueryKey] = useState(queryKey);
   const refresh = useCallback(() => setRefreshKey(value => value + 1), []);
   const setMode = useCallback((next: DataMode) => {
@@ -112,7 +115,7 @@ export function useBoard() {
           });
           catalogVersion.current = currentCatalog.version;
         }
-        const response = boardSchema.parse(await getJson('/api/v1/board/query', request.signal, query));
+        const response = boardSchema.parse(await getJson('/api/v1/board/query', request.signal, positions ? { ...query, include_positions: true } : query));
         if (disposed) return;
         setBoard(response); setSnapshotQueryKey(queryKey); setProviders(response.providers); setError(null); failures = 0;
         if (response.catalog_version !== catalogVersion.current) catalogVersion.current = '';
@@ -123,7 +126,7 @@ export function useBoard() {
         failures++;
         setError(request.signal.aborted ? 'Board service timed out. Retrying automatically.' : err instanceof Error && !(err.name === 'ZodError' || err.name === 'SyntaxError') ? err.message : 'The board service returned invalid data. Retrying automatically.');
         // Retained snapshots keep their original timestamps and expire in the UI.
-        setBoard(previous => previous ? { ...previous, cards: previous.cards.map(card => card.state === 'ready' ? { ...card, state: 'stale' as const } : card) } : null);
+        setBoard(previous => previous ? { ...previous, transit_positions: undefined, cards: previous.cards.map(card => card.state === 'ready' ? { ...card, state: 'stale' as const } : card) } : null);
         next = Math.max(err instanceof RetryError ? err.delay : 0, Math.min(120000, 10000 * 2 ** Math.min(failures - 1, 4))) * (1 + Math.random() * 0.1);
         if (err instanceof RetryError && err.delay) retryAt.current = Date.now() + next;
       } finally {
@@ -133,9 +136,9 @@ export function useBoard() {
     };
     void poll();
     return () => { disposed = true; controller.abort(); clearTimeout(timer); };
-    // Display preferences never trigger provider requests.
+    // Only map visibility affects which feeds are requested.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, queryKey, refreshKey, online, visible]);
+  }, [mode, queryKey, positions, refreshKey, online, visible]);
   // Keep retry snapshots for the same request only. Never show the previous
   // neighborhood's vehicles or stop cards under a newly applied location.
   return { config, setConfig, board: snapshotQueryKey === queryKey ? board : null, catalog, providers: providers.filter(p => sharedMobility || ['cta_bus', 'cta_rail', 'metra'].includes(p.id)), loading, error: error || storageWarning, online, refresh, mode, setMode };

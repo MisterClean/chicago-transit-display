@@ -194,6 +194,24 @@ pub struct CtaSnapshot {
     pub stops: std::collections::HashMap<String, Vec<TransitEvent>>,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct TransitPosition {
+    pub id: String,
+    pub provider_id: ProviderId,
+    pub route: String,
+    pub lat: f64,
+    pub lon: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bearing: Option<f32>,
+    pub freshness: Freshness,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PositionSnapshot {
+    pub freshness: Freshness,
+    pub vehicles: Vec<TransitPosition>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Vehicle {
     pub id: String,
@@ -335,6 +353,8 @@ impl Origin {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoardQuery {
+    #[serde(default)]
+    pub include_positions: bool,
     pub selections: Vec<Selection>,
     pub vehicle_rules: Vec<VehicleRule>,
     pub origin: Option<Origin>,
@@ -409,6 +429,8 @@ impl BoardQuery {
 
 #[derive(Serialize)]
 pub struct BoardResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transit_positions: Option<PositionSnapshot>,
     pub schema_version: u8,
     pub server_time: DateTime<Utc>,
     pub next_poll_after_s: u32,

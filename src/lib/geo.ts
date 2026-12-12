@@ -21,6 +21,10 @@ export function formatDistance(meters: number, unit: DistanceUnit = 'imperial'):
   return meters < 1000 ? `${Math.round(meters / 10) * 10} m` : `${(meters / 1000).toFixed(1)} km`;
 }
 
+export function compassHeading(degrees: number) {
+  return ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(degrees / 45) % 8];
+}
+
 // Local north-up bearing. At Chicago distances the tangent plane is accurate
 // well within an eight-point compass sector.
 export function compass(from: Origin, to: Origin) {
@@ -28,5 +32,5 @@ export function compass(from: Origin, to: Origin) {
   const dy = to.lat - from.lat;
   if (!dx && !dy) return undefined;
   const sector = (Math.round(Math.atan2(dx, dy) * 4 / Math.PI) + 8) % 8;
-  return { heading: ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][sector], degrees: sector * 45 };
+  return { heading: compassHeading(sector * 45), degrees: sector * 45 };
 }

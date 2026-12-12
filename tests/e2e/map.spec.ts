@@ -28,6 +28,25 @@ test('map renderer loads its bundled worker and keeps text alternatives availabl
   await expect(page.locator('.map-state')).toHaveCount(0, { timeout: 15_000 });
   await expect(page.getByRole('article', { name: 'Merchandise Mart, cta train' })).toBeVisible();
   await expect(page.locator('.map-attribution')).toContainText('Protomaps');
+  await expect(page.locator('.stop-bus_stop .stop-symbol')).toBeVisible();
+  await expect(page.locator('.stop-rail_station .stop-symbol')).toBeVisible();
+  await expect(page.locator('.stop-shared_station .stop-symbol')).toBeVisible();
+  await expect(page.locator('.map-vehicle.is-bike svg')).toHaveCount(3);
+  await expect(page.locator('.map-vehicle.is-scooter svg')).toHaveCount(3);
+  const bus = page.getByRole('button', { name: /^Demo bus 65/ });
+  const train = page.getByRole('button', { name: /^Demo Brown Line train/ });
+  await expect(train).toBeVisible();
+  await bus.click();
+  await expect(page.getByRole('region', { name: 'Bus 65 details' })).toContainText('Demo data');
+  await expect(page.getByRole('region', { name: 'Bus 65 details' })).toContainText('Heading W');
+  await page.keyboard.press('Escape');
+  await expect(bus).toBeFocused();
+  await page.getByRole('button', { name: 'CTA bus', exact: true }).click();
+  await expect(bus).toHaveCount(0);
+  await expect(train).toBeVisible();
+  await expect(page.locator('.stop-bus_stop')).toBeVisible();
+  await page.locator('.map-vehicle.is-scooter').first().click();
+  await expect(page.getByRole('region', { name: /Divvy scooter details/ })).toContainText('from board');
   expect(failures).toEqual([]);
 });
 

@@ -18,7 +18,9 @@ Switch views with the buttons along the bottom. All three use the same pinned st
 - [**Panels**](docs/panels.png) groups directions under a color-coded sign for each stop.
 - [**Timeline**](docs/timeline.png) plots arrivals on a shared time scale. The first dot marks the next departure. The window expands when all departures are more than 30 minutes away.
 
-Select **Map** to show the neighborhood alongside any view. Select a stop on the map to see its departures.
+Select **Map** to show the neighborhood alongside any view. Square signs mark bus stops, train stations and Divvy docks. Select a sign for departures or dock availability. Stripes under a CTA station name show which lines serve it.
+
+Round markers show recent CTA bus and train positions on selected routes. Tap one to check its distance and when CTA reported it. The map gives nearby vehicles priority and removes positions after 90 seconds. Zoom in to separate crowded markers. Each CTA layer button toggles its routes and live vehicles together. Undocked Divvy e-bikes and scooters have their own bike and scooter icons with codes matching the board.
 
 1. **Place the screen.** Open **Customize → Location**. Set the pin at the entrance people will leave from, use your device location, or enter coordinates. Review the suggested nearby stops or choose **Keep my pinned stops**, then select **Apply location**.
 2. **Choose what appears.** Under **Connections → Find nearby**, search by stop, station, or route. Use **Pinned & order** to rearrange cards, filter by route or destination, and choose one to five departures per direction. A board holds up to 12 cards.
@@ -89,11 +91,11 @@ Fixed-stop board requests send the selected stops and filters. A nearby-vehicle 
 
 ## How updates work
 
-One Rust/Axum service serves the built React site and its API. While CTA stops are in use, one collector fetches a systemwide Trip Updates feed for all displays. Each browser asks the server only for its own cards.
+One Rust/Axum service serves the built React site and its API. All displays share CTA Trip Updates. Maps with CTA stops also request Vehicle Positions. The two feeds share the same rolling request allowance. With the default 2,880 attempts per day, each active feed can refresh once a minute when both are in use.
 
 ```mermaid
 flowchart TB
-    cta["CTA Trip Updates"] -->|"Shared collector"| live["Latest predictions in memory"]
+    cta["CTA Trip Updates and Vehicle Positions"] -->|"Shared collectors"| live["Recent predictions and positions in memory"]
     feeds["CTA and Metra timetable archives"] -->|"Import and validate"| db[("SQLite timetables")]
     live --> api["Rust board API"]
     db --> api

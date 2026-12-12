@@ -106,6 +106,23 @@ describe('board requests and recovery', () => {
     expect(current.board).toBeNull();
   });
 
+  it('requests positions only for visible CTA maps without sending a fixed board origin', async () => {
+    const requests: unknown[] = [];
+    localStorage.setItem('near-next:board:v1', JSON.stringify({ ...defaultConfig, vehicle_rules: [] }));
+    vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+      if (url.endsWith('/capabilities')) return respond(capabilities());
+      if (url.endsWith('/catalog')) return respond(demoCatalog);
+      requests.push(JSON.parse(options.body as string));
+      return respond(createDemoBoard(defaultConfig));
+    }));
+    await act(async () => root.render(<Harness />));
+    expect(requests[0]).toHaveProperty('include_positions', true);
+    expect(requests[0]).not.toHaveProperty('origin');
+    await act(async () => current.setConfig(previous => ({ ...previous, preferences: { ...previous.preferences, show_map: false } })));
+    expect(requests).toHaveLength(2);
+    expect(requests[1]).not.toHaveProperty('include_positions');
+  });
+
   it('keeps successful snapshots stale after failure and does not refetch for presentation changes', async () => {
     localStorage.setItem('near-next:mode', 'live');
     let failBoard = false;
@@ -126,6 +143,7 @@ describe('board requests and recovery', () => {
     expect(current.error).toMatch(/503/);
     expect(current.board?.server_time).toBe(snapshot.server_time);
     expect(current.board?.cards.every(card => card.state === 'stale')).toBe(true);
+    expect(current.board?.transit_positions).toBeUndefined();
     expect(current.board?.cards[0].freshness?.expires_at).toBe(snapshot.cards[0].freshness?.expires_at);
   });
 

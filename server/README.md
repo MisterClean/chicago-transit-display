@@ -45,7 +45,9 @@ For local container testing, build with `docker build -t chicago-display .` and 
 - `POST /api/v1/geocode`: `{ "query": "222 W Merchandise Mart Plaza, Chicago" }`; optional Geocodio, five bounded Chicago-area results. Manual map/location setup remains available without it.
 - `/health/live` and `/health/ready`: process and embedded-catalog readiness, independent of optional upstream outages.
 
-The first CTA board query wakes the collector. It fetches one systemwide Trip Updates snapshot at most every 30 seconds while demand remains active. Multiple boards share the snapshot. Demand expires after five minutes of inactivity. The default ceiling is 2,880 attempts in any rolling 24 hours, including restarts. Set the budget to match the issued key.
+The first CTA board query wakes the systemwide Trip Updates collector. A map can add `"include_positions": true` to wake the independent CTA Vehicle Positions collector. The optional `transit_positions` response includes fresh observations for selected routes within 3.2 km of a matching pinned stop, up to 96 per board. No origin is needed for CTA positions. If positions are unavailable, the board still returns its cards.
+
+All boards share these snapshots. Each collector pauses after five minutes without demand. Both feeds count toward the same rolling 24-hour ceiling, including retries and restarts. The default 2,880 attempts allow Trip Updates every 30 seconds on their own or each feed every 60 seconds together. Neither feed runs more often than every 30 seconds. Set the budget to match the issued key.
 
 Divvy metadata is fetched at startup when opted in. Dynamic station and free-vehicle feeds are fetched only during recent Divvy demand. Discovery and each child's TTL are respected (at least 60 seconds). Snapshots replace prior snapshots. Reserved, disabled, docked and unclassified individual vehicles are excluded. Type IDs are resolved from `vehicle_types`; classic, electric and scooter counts retain explicit zero versus unknown. Virtual stations do not advertise physical docks.
 

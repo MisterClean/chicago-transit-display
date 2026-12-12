@@ -105,7 +105,7 @@ export default function App() {
 
         {config.preferences.show_map && <aside className="map-section" aria-label="Map of selected stops and vehicles">
           <div className="neighborhood-map">
-            <MobilityMap catalogVersion={catalog.version} origin={config.origin} places={places} rides={rides} unit={config.preferences.distance_unit}
+            <MobilityMap catalogVersion={catalog.version} origin={config.origin} places={places} positions={board?.transit_positions} rides={rides} unit={config.preferences.distance_unit}
               cards={cards} now={now} online={online} mode={mode} timeFormat={config.preferences.time_format}
               theme={config.preferences.theme} interactive selections={config.selections} />
           </div>
@@ -154,7 +154,7 @@ function AboutDialog({ onClose, attributions, mode, catalogVersion }: { catalogV
       <p>An open-source neighborhood mobility board for Chicago. No account required. Your saved configuration stays in this browser. This app is not made or endorsed by CTA.</p>
       {mode === 'demo' && <div className="notice-box"><TriangleAlert size={18} /><span>You’re viewing a demonstration. All arrivals and vehicle availability on this board are sample data.</span></div>}
       <h3>Data & mapping</h3>
-      <p>Data provided by Chicago Transit Authority. CTA stop locations and route paths are included. Live bus and train arrivals use CTA GTFS Realtime. Published GTFS schedules are used when realtime is not configured. Times and availability are estimates. Check the operator before travel.</p>
+      <p>Data provided by Chicago Transit Authority. CTA stop locations and route paths are included. Live arrivals and bus and train positions use CTA GTFS Realtime. The map hides positions after 90 seconds. Published GTFS schedules are used when realtime is not configured. Times and availability are estimates. Check the operator before travel.</p>
       <p>{metraDisclaimer} {mode === 'demo' ? 'Demo stations and departures are illustrative.' : `Station data updated ${stationDataDate(catalogVersion)}.`} Metra route paths show their separate update date on the map. Metra departures use published schedules when installed; realtime is not connected.</p>
       {attributions.length > 0 && <p>{attributions.join(' · ')}</p>}
       {sharedMobility && <p>Divvy availability comes from its public GBFS feed when connected. This app is not affiliated with or endorsed by Divvy, Lyft, or the City of Chicago. Provider data and map tiles retain their own licenses.</p>}

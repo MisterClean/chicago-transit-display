@@ -2,15 +2,17 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Map as LibreMap } from 'maplibre-gl';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { Bike, LocateFixed, Minus, Plus, X, Zap } from 'lucide-react';
-import type { BoardCard, Origin, Place, Selection, DistanceUnit } from '../lib/types';
+import type { BoardCard, Origin, Place, Selection, DistanceUnit, PositionSnapshot } from '../lib/types';
 import { directionLabel, stopName } from '../lib/location';
 import type { Ride } from '../lib/divvy';
-import { cardState, departureGroups } from '../lib/presentation';
+import { cardState, departureGroups, freshnessState, routeColor } from '../lib/presentation';
 import { distanceMeters, formatDistance, formatEvent } from '../lib/format';
+import { compassHeading } from '../lib/geo';
 import { placeMapLabels } from '../lib/map-layout';
 import { loadRoutes, type RouteCollection } from '../lib/routes';
 import OperatorLabel from './OperatorLabel';
-import { lineStyle } from './LineBadge';
+import { contrastStyle, lineStyle } from './LineBadge';
+import { RideSymbol, StopSymbol, TransitSymbol } from './MapSymbols';
 import { metraDisclaimer, stationDataDate } from '../lib/data-notices';
 import './MobilityMap.css';
 
@@ -19,7 +21,7 @@ type Props = {
   interactive?: boolean; onOriginChange?: (origin: Origin) => void; theme?: 'dark' | 'light';
   now?: number; online?: boolean; mode?: 'demo' | 'live'; timeFormat?: '12h' | '24h';
   catalogVersion?: string;
-  focusKey?: number; selections?: Selection[];
+  positions?: PositionSnapshot; focusKey?: number; selections?: Selection[];
 };
 const layerNames = { bus: 'CTA bus', rail: 'CTA rail', metra: 'Metra' } as const;
 
@@ -41,7 +43,7 @@ function MapCardInfo({ card, now, online, timeFormat }: { card: BoardCard; now: 
   </span>) : <span className="map-data-status">{card.schedule ? 'No scheduled departures in the next 3 hours' : 'No predictions available'}</span>}{state === 'stale' && <span className="map-data-status">{card.schedule ? online ? 'Schedule view needs refresh' : 'Offline · saved schedule' : online ? 'Stale predictions' : 'Offline · last known predictions'}</span>}</>;
 }
 
-export default function MobilityMap({ origin, places, rides, unit, cards = [], interactive = false, onOriginChange, theme = 'dark', now = Date.now(), online = true, mode = 'live', timeFormat = '12h', catalogVersion = '', focusKey = 0, selections }: Props) {
+export default function MobilityMap({ origin, places, rides, positions, unit, cards = [], interactive = false, onOriginChange, theme = 'dark', now = Date.now(), online = true, mode = 'live', timeFormat = '12h', catalogVersion = '', focusKey = 0, selections }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<LibreMap | null>(null);
   const onChange = useRef(onOriginChange); onChange.current = onOriginChange;
@@ -58,8 +60,6 @@ export default function MobilityMap({ origin, places, rides, unit, cards = [], i
   const [selected, setSelected] = useState<string>();
   const selectedTrigger = useRef<HTMLButtonElement | null>(null);
   const detailClose = useRef<HTMLButtonElement>(null);
-  const [sizes, setSizes] = useState<Record<string, number>>({});
-  const labelElements = useRef(new Map<string, HTMLButtonElement>());
   const key = import.meta.env.VITE_PROTOMAPS_API_KEY as string | undefined;
   const customStyle = import.meta.env.VITE_MAP_STYLE_URL as string | undefined;
   const editing = Boolean(onOriginChange);
@@ -83,7 +83,18 @@ export default function MobilityMap({ origin, places, rides, unit, cards = [], i
     return pins;
   }, [places, selections]);
   const visibleVehicles = rides ? [...rides.values()] : [];
-  const fitKey = JSON.stringify([origin, places.map(place => [place.id, place.lat, place.lon]), visibleVehicles.map(vehicle => vehicle.id)]);
+  const fresh = online && positions && freshnessState(positions.freshness, now) === 'fresh';
+  const transit = useMemo(() => {
+    if (!fresh) return [];
+    const routes = new Set([...pinnedLines.values()].flat());
+    return positions.vehicles.filter(vehicle => routes.has(vehicle.route) && freshnessState(vehicle.freshness, now) === 'fresh')
+      .sort((a, b) => distanceMeters(origin, a) - distanceMeters(origin, b));
+  }, [fresh, positions, pinnedLines, origin, now]);
+  const transitById = new Map(transit.map(vehicle => ['vehicle:' + vehicle.id, vehicle]));
+  const transitKey = JSON.stringify(transit.map(vehicle => [vehicle.id, vehicle.lat, vehicle.lon, vehicle.route]));
+  const age = positions && Math.max(0, Math.round((now - Date.parse(positions.freshness.source_observed_at ?? positions.freshness.fetched_at)) / 1000));
+  const hasTransit = transit.length > 0;
+  const transitFrame = useRef<Origin[]>([]);
   // Pin placement and vehicle polling must not reset a view the user is exploring.
   const cameraKey = editing ? focusKey : JSON.stringify([origin, places.map(place => [place.id, place.lat, place.lon])]);
   const vehiclePositionsKey = JSON.stringify(visibleVehicles.map(vehicle => [vehicle.id, vehicle.lat, vehicle.lon]));
@@ -136,13 +147,31 @@ export default function MobilityMap({ origin, places, rides, unit, cards = [], i
     if (editing) { instance.jumpTo({ center: [origin.lon, origin.lat] }); return; }
     const nearby = [...places, ...visibleVehicles].filter(point => allStops || distanceMeters(origin, point) <= 2000);
     if (!nearby.length) { instance.jumpTo({ center: [origin.lon, origin.lat], zoom: 14.4 }); return; }
-    const points = [origin, ...nearby];
+    // Keep roughly a kilometre of neighborhood in view around a busy hub.
+    // Round the outer bounds to city blocks and reuse them across resizes
+    // so that a change in the Divvy shelf doesn't reframe the nearest train.
+    if (hasTransit && (!transitFrame.current.length || allStops)) {
+      const nearest = (['cta_bus', 'cta_rail'] as const).flatMap(provider =>
+        transit.find(v => v.provider_id === provider && distanceMeters(origin, v) <= 1600) ?? []);
+      const latitudes = nearest.map(v => v.lat);
+      const longitudes = nearest.map(v => v.lon);
+      transitFrame.current = [
+        { lat: Math.floor(Math.min(origin.lat - .0045, ...latitudes) * 1000) / 1000,
+          lon: Math.floor(Math.min(origin.lon - .006, ...longitudes) * 1000) / 1000 },
+        { lat: Math.ceil(Math.max(origin.lat + .0045, ...latitudes) * 1000) / 1000,
+          lon: Math.ceil(Math.max(origin.lon + .006, ...longitudes) * 1000) / 1000 },
+      ];
+    }
+    const points = [origin, ...nearby, ...transitFrame.current];
     const height = instance.getContainer().clientHeight;
     const padding = { top: Math.min(70, height * .28), bottom: Math.min(90, height * .35), left: 52, right: 74 };
     instance.fitBounds([[Math.min(...points.map(p => p.lon)), Math.min(...points.map(p => p.lat))], [Math.max(...points.map(p => p.lon)), Math.max(...points.map(p => p.lat))]], { padding, maxZoom: 16.2, duration: 0 });
   }
   fitRef.current = fit;
-  useEffect(() => { exploring.current = false; fit(); }, [cameraKey, generation]);
+  useEffect(() => { exploring.current = false; transitFrame.current = []; fit(); }, [cameraKey, generation]);
+  useEffect(() => {
+    if (hasTransit && !transitFrame.current.length && !exploring.current) fit();
+  }, [hasTransit]);
   // New street vehicles can appear after the initial fit. Keep them on the
   // unattended display, without resetting a manually panned or zoomed map.
   useEffect(() => {
@@ -172,77 +201,146 @@ export default function MobilityMap({ origin, places, rides, unit, cards = [], i
     }
   }, [routes, generation, layers, pinnedLines]);
 
-  useEffect(() => {
-    const observer = new ResizeObserver(entries => {
-      setSizes(previous => {
-        const next = { ...previous }; let changed = false;
-        for (const entry of entries) {
-          const id = (entry.target as HTMLElement).dataset.placeId!;
-          const height = Math.ceil(entry.borderBoxSize[0]?.blockSize ?? entry.target.getBoundingClientRect().height);
-          if (height && next[id] !== height) { next[id] = height; changed = true; }
-        }
-        return changed ? next : previous;
-      });
-    });
-    labelElements.current.forEach(element => observer.observe(element));
-    return () => observer.disconnect();
-  }, [generation, fitKey, selected, sizes]);
-
   const instance = map.current;
   const width = container.current?.clientWidth ?? 0;
   const height = container.current?.clientHeight ?? 0;
-  const compact = visibleVehicles.length > 0 || places.length > 4;
-  const tight = compact && (width < 515 || height < 330);
+  const iconOnly = width < 515 || height < 330;
+  const tight = iconOnly || (places.length >= 8 && height < 390);
+  const compact = tight || visibleVehicles.length > 0 || hasTransit || places.length > 4;
+  const markerScale = Math.max(1, Math.min(width / 760, height / 480, 2));
   const labels = useMemo(() => {
     if (!instance || editing) return [];
     const stops = places.map(place => {
-      const point = instance.project([place.lon, place.lat]);
-      const labelWidth = tight ? 57 : compact ? place.kind === 'bus_stop' ? 82 : place.kind === 'shared_station' ? 60 : 134 : width < 520 ? 158 : 190;
-      return { id: place.id, x: point.x, y: point.y, width: labelWidth, height: tight ? 28 : sizes[place.id] ?? (compact ? 36 : 54) };
+      const { x, y } = instance.project([place.lon, place.lat]);
+      const bus = place.kind === 'bus_stop';
+      const dock = place.kind === 'shared_station';
+      const lineCount = pinnedLines.get(place.id)?.length ?? 0;
+      const multiRail = place.kind === 'rail_station' && lineCount > 1;
+      const fullWidth = bus ? (lineCount > 1 ? 105 : 87) : dock ? 74 : multiRail ? 117 : 141;
+      const smallWidth = bus ? (lineCount > 1 ? 79 : 69) : dock ? 58 : multiRail ? 89 : 75;
+      return { id: place.id, x, y, centered: true, width: tight ? smallWidth : compact ? fullWidth : 185,
+        height: tight ? 29 : compact ? 36 : 46 };
     });
     const markers = visibleVehicles.map(ride => {
-      const point = instance.project([ride.lon, ride.lat]);
-      return { id: ride.id, x: point.x, y: point.y, width: 38, height: 28 };
+      const { x, y } = instance.project([ride.lon, ride.lat]);
+      return { id: ride.id, x, y, width: tight ? 46 : 55, height: tight ? 27 : 31, centered: true };
     });
-    const obstacles = [{ ...instance.project([origin.lon, origin.lat]), radius: 15 },
-      ...[96, 140, 184].map(offset => ({ x: width - 32, y: height - offset, radius: 23 }))];
-    return placeMapLabels([...markers, ...stops].filter(p => p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height - 32),
-      width, height - (tight ? 30 : 50), obstacles);
-  }, [instance, editing, places, sizes, width, height, compact, tight, view, vehiclePositionsKey]);
+    const moving = transit.filter(v => layers[v.provider_id === 'cta_rail' ? 'rail' : 'bus']).map(vehicle => {
+      const { x, y } = instance.project([vehicle.lon, vehicle.lat]);
+      return { id: 'vehicle:' + vehicle.id, provider: vehicle.provider_id, x, y, width: iconOnly ? 32 : 45 + vehicle.route.length * 8, height: tight ? 32 : 37,
+        centered: true, optional: true };
+    }).filter(p => p.x >= 0 && p.x <= width && p.y >= 48 && p.y <= height - 79 &&
+      (p.x < width - 56 || p.y < height - 198));
+    // Reserve a spot for the closest bus and train before extra vehicles on
+    // busy corridors. This also keeps a cluster of buses from hiding rail.
+    const nearest = (['cta_bus', 'cta_rail'] as const).flatMap(provider => moving.find(p => p.provider === provider) ?? []);
+    const limit = Math.min(16, Math.max(4, Math.floor(width * height / 31000)));
+    const others = moving.filter(p => !nearest.includes(p)).slice(0, limit - nearest.length);
+    // Leave a full row for feed age and the route notice above map credits.
+    const bottom = height - 75;
+    const obstacles = [{ ...instance.project([origin.lon, origin.lat]), radius: 14 },
+      ...[86, 130, 174].map(offset => ({ x: width - 32, y: height - offset, radius: 24 }))];
+    const points = [...nearest, ...stops, ...markers, ...others]
+      .filter(p => p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height - 32)
+      .map(p => ({ ...p, width: p.width * markerScale, height: p.height * markerScale }));
+    return placeMapLabels(points, width, bottom, obstacles, markerScale);
+    // Position keys include just the inputs to layout, so the one-second clock
+    // doesn't run the collision search or move the map.
+  }, [instance, editing, places, origin, pinnedLines, width, height, compact, tight, iconOnly, markerScale, view, vehiclePositionsKey, transitKey, layers]);
   const selectedPlace = places.find(place => place.id === selected);
+  const selectedVehicle = selected && labels.some(label => label.id === selected) && transitById.get(selected);
+  const selectedRide = selected && rides?.get(selected);
+  const selectedPoint = selectedVehicle || selectedRide;
+  const selectedName = selectedVehicle ? (selectedVehicle.provider_id === 'cta_bus' ? 'Bus ' + selectedVehicle.route : selectedVehicle.route + ' Line train')
+    : selectedRide ? `${selectedRide.code} · Divvy ${selectedRide.type === 'scooter' ? 'scooter' : 'e-bike'}` : '';
+  useEffect(() => {
+    if (selected && !selectedPlace && !selectedPoint) setSelected(undefined);
+  }, [selected, selectedPlace, selectedPoint]);
+  const select = (button: HTMLButtonElement, id: string) => {
+    selectedTrigger.current = button;
+    setSelected(selected === id ? undefined : id);
+  };
   const originPoint = instance?.project([origin.lon, origin.lat]);
 
   return <div className={`mobility-map-container map-${theme}${compact ? ' compact-map' : ''}`}>
     <div className="mobility-map-canvas" ref={container} aria-label={editing ? 'Interactive neighborhood map. Click to set your entrance; coordinate inputs are also available.' : 'Map of selected neighborhood mobility options'} />
     {status === 'ready' && <>
       {!editing && <div className="map-layer-controls" aria-label="Map route layers">{(Object.keys(layerNames) as (keyof typeof layers)[]).map(kind => <button key={kind} type="button" aria-pressed={layers[kind]} onClick={() => setLayers(value => ({ ...value, [kind]: !value[kind] }))}><i className={`layer-line layer-${kind}`} aria-hidden="true" />{layerNames[kind]}</button>)}</div>}
-      <svg className="map-leaders" aria-hidden="true">{labels.map(label => <g key={label.id}><line x1={label.x} y1={label.y} x2={Math.max(label.left, Math.min(label.left + label.width, label.x))} y2={Math.max(label.top, Math.min(label.top + label.height, label.y))} /><circle cx={label.x} cy={label.y} r="4" style={{fill: rides?.has(label.id) ? (rides.get(label.id)?.type === 'scooter' ? 'var(--scooter)' : 'var(--bike)') : undefined}} /></g>)}</svg>
+      <svg className="map-leaders" aria-hidden="true">{labels.map(label => {
+        const x = Math.max(label.left, Math.min(label.left + label.width, label.x));
+        const y = Math.max(label.top, Math.min(label.top + label.height, label.y));
+        if (x === label.x && y === label.y) return null;
+        const vehicle = transitById.get(label.id);
+        const ride = rides?.get(label.id);
+        const stop = mergedCards.get(label.id);
+        const fill = vehicle ? routeColor(vehicle.route, '#3159af') : ride ? (ride.type === 'scooter' ? 'var(--scooter)' : 'var(--bike)')
+          : stop?.kind === 'bus_stop' ? '#537fe6' : stop?.kind === 'shared_station' ? 'var(--bike)' : undefined;
+        return <g key={label.id}><line x1={label.x} y1={label.y} x2={x} y2={y} />
+          <circle cx={label.x} cy={label.y} r={vehicle ? 5 : 4} style={{ fill }} /></g>;
+      })}</svg>
       {labels.map(label => {
         const ride = rides?.get(label.id);
+        const vehicle = transitById.get(label.id);
+        const style = { left: label.left, top: label.top, width: label.width / markerScale, height: label.height / markerScale,
+          transform: markerScale === 1 ? undefined : `scale(${markerScale})`, transformOrigin: 'top left' };
+        const actions = {
+          'aria-expanded': selected === label.id,
+          onClick: (event: React.MouseEvent<HTMLButtonElement>) => select(event.currentTarget, label.id),
+        };
         if (ride) {
-          const description = `${ride.code} · Divvy ${ride.type === 'electric' ? 'e-bike' : ride.type} · ${formatDistance(ride.distance_m, unit)} · ${ride.location_label || 'Approximate location'}`;
-          return <span key={ride.id} className={`map-vehicle ride-code${ride.type === 'scooter' ? ' is-scooter' : ''}`}
-            style={{ left: label.left, top: label.top }} role="img" aria-label={description} title={description}>{ride.code}</span>;
+          const scooter = ride.type === 'scooter';
+          const description = `${ride.code} · Divvy ${scooter ? 'scooter' : 'e-bike'} · ${formatDistance(ride.distance_m, unit)} · ${ride.location_label || 'Approximate location'}`;
+          return <button type="button" key={label.id} className={`map-vehicle map-marker ${scooter ? 'is-scooter' : 'is-bike'}`}
+            {...actions} style={style} aria-label={description} title={description}>
+            <RideSymbol scooter={scooter} />{!label.compact && ride.code}
+          </button>;
+        }
+        if (vehicle) {
+          const rail = vehicle.provider_id === 'cta_rail';
+          const description = `${mode === 'demo' ? 'Demo' : 'Live'} ${rail ? vehicle.route + ' Line train' : 'bus ' + vehicle.route} · ${formatDistance(distanceMeters(origin, vehicle), unit)}`;
+          return <button type="button" key={label.id} className={`map-marker map-transit ${rail ? 'is-train' : 'is-bus'}`}
+            {...actions} style={{ ...style, ...contrastStyle(routeColor(vehicle.route, '#3159af')) }}
+            aria-label={description} title={description}>
+            <TransitSymbol rail={rail} />{!iconOnly && !label.compact && <span>{vehicle.route}</span>}
+          </button>;
         }
         const place = places.find(p => p.id === label.id)!;
         const card = mergedCards.get(label.id);
         const lines = pinnedLines.get(label.id) ?? [];
-        const name = lines.length === 1 ? lines[0] : place.provider_id === 'divvy' ? 'Dock' : place.provider_id === 'metra' ? 'Metra' : 'CTA';
-        const small = tight || label.compact;
-        const displayName = compact && place.kind === 'shared_station' ? '' : compact && place.kind === 'bus_stop'
-          ? directionLabel(place.direction) : [stopName(place), directionLabel(place.direction)].filter(Boolean).join(' · ');
-        const markerStyle = card && lineStyle(card, name, lines.length === 1 ? card.events[0]?.color ?? place.color : '#425266');
-        return <button type="button" key={label.id} className={`map-stop-label${small ? ' compact-label' : ''}`} style={{ ...markerStyle, left: label.left, top: label.top, width: label.width }} data-place-id={label.id} ref={element => { if (element && !small) labelElements.current.set(label.id, element); else labelElements.current.delete(label.id); }} aria-label={`${place.name}${place.direction ? `, ${place.direction}` : ''}. Show stop details`} aria-expanded={selected === label.id} onClick={event => { selectedTrigger.current = event.currentTarget; setSelected(selected === label.id ? undefined : label.id); }}>
-          <span className="map-stop-heading">
-            <span className="map-route">{name}{small && place.direction && ` ${directionLabel(place.direction)}`}</span>
-            {!small && displayName && <strong>{displayName}</strong>}
-          </span>
+        const bus = place.kind === 'bus_stop', dock = place.kind === 'shared_station';
+        const multiRail = place.kind === 'rail_station' && lines.length > 1;
+        const route = lines.length === 1 ? lines[0] : dock ? 'Dock' : bus ? lines.slice(0, 2).join('/') : place.provider_id === 'metra' ? 'Metra' : 'CTA';
+        const displayName = compact ? (dock ? '' : bus ? directionLabel(place.direction) : place.name)
+          : [stopName(place), directionLabel(place.direction)].filter(Boolean).join(' · ');
+        const markerStyle = card && lineStyle(card, route, lines.length === 1 ? card.events[0]?.color ?? place.color : '#425266');
+        return <button type="button" key={label.id} className={`map-stop-label map-marker stop-${place.kind}${tight || label.compact ? ' compact-label' : ''}`}
+          {...actions} style={{ ...markerStyle, ...style }} data-place-id={label.id}
+          aria-label={`${place.name}${place.direction ? `, ${place.direction}` : ''}. Show stop details`} title={place.name}>
+          <span className="map-symbol"><StopSymbol kind={place.kind} /></span>
+          {!label.compact && (multiRail ?
+            <span className="station-lines"><b>{place.name}</b>
+              <span aria-hidden="true">{lines.map(line => <i key={line} style={{ background: routeColor(line) }} />)}</span>
+            </span> :
+            <span className="map-stop-text"><b>{route}</b>
+              {displayName && (!tight || bus) && <span>{displayName}</span>}</span>)}
         </button>;
       })}
       {!editing && <div className="map-key"><i /> Board location <b>↑ N</b></div>}
       {originPoint && <span className="map-origin" style={{ left: originPoint.x, top: originPoint.y }} role="img" aria-label="Board location" title="Board location" />}
       <div className="map-navigation" aria-label="Map navigation"><button aria-label="Zoom in" onClick={() => { exploring.current = true; instance?.zoomIn({ duration: reducedMotion() ? 0 : 150 }); }}><Plus size={18} /></button><button aria-label="Zoom out" onClick={() => { exploring.current = true; instance?.zoomOut({ duration: reducedMotion() ? 0 : 150 }); }}><Minus size={18} /></button><button aria-label={editing ? 'Center on pin' : 'Fit all stops'} onClick={() => { exploring.current = false; fit(true); }}><LocateFixed size={18} /></button></div>
+      {selectedPoint && <section className="map-selected-detail" aria-label={selectedName + ' details'}
+        onKeyDown={event => { if (event.key === 'Escape') closeDetail(); }}>
+        <header><strong>{selectedName}</strong><button ref={detailClose} aria-label="Close vehicle details" onClick={closeDetail}><X size={18} /></button></header>
+        <span>{formatDistance(distanceMeters(origin, selectedPoint), unit)} from board
+          {selectedVehicle && selectedVehicle.bearing != null && ` · Heading ${compassHeading(selectedVehicle.bearing)}`}
+          {selectedRide && selectedRide.location_label && ` · ${selectedRide.location_label}`}</span>
+        <small>{mode === 'demo' ? 'Demo data' : `Position reported ${Math.max(0, Math.round((now - Date.parse(selectedPoint.freshness.source_observed_at ?? selectedPoint.freshness.fetched_at)) / 1000))}s ago`}</small>
+      </section>}
       {selectedPlace && <section className="map-selected-detail" aria-label={`${selectedPlace.name} details`} onKeyDown={event => { if (event.key === 'Escape') closeDetail(); }}><header><OperatorLabel provider={selectedPlace.provider_id} /><strong>{selectedPlace.name}{selectedPlace.direction && ` · ${selectedPlace.direction}`} · {formatDistance(distanceMeters(origin, selectedPlace), unit)}</strong><button ref={detailClose} aria-label="Close stop details" onClick={closeDetail}><X size={18} /></button></header>{mergedCards.has(selectedPlace.id) ? <MapCardInfo card={mergedCards.get(selectedPlace.id)!} now={now} online={online} timeFormat={timeFormat} /> : <span>{selectedPlace.routes.join(' · ')}</span>}{mode === 'demo' && <small>Demo data</small>}</section>}
+      {!editing && fresh && (layers.bus || layers.rail) && <div className="position-key">
+        {layers.bus && <TransitSymbol rail={false} />}{layers.rail && <TransitSymbol rail />}
+        {mode === 'demo' ? 'Demo vehicles' : `CTA positions · ${age}s ago`}
+      </div>}
       {!editing && <div className="map-bottom-note">{routesError ? <><span>Route lines unavailable</span><button onClick={() => setAttempt(v => v + 1)}>Retry</button></> : <span>Route paths{routes ? ` · ${new Date(routes.imported_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : ' loading…'} · may exclude detours</span>}</div>}
     </>}
     {status !== 'ready' && <div className="map-state" role="status"><LocateFixed size={30} /><strong>{status === 'loading' ? 'Loading map…' : 'Map unavailable'}</strong><p>{status === 'loading' ? 'Loading streets and transit routes.' : 'Stops and arrivals are still available on the board.'}</p>{status === 'unavailable' && (key || customStyle) && <button type="button" className="map-retry" onClick={() => setAttempt(value => value + 1)}>Retry map</button>}</div>}

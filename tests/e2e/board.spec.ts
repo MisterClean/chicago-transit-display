@@ -56,6 +56,9 @@ test('offline displays hide individual vehicle availability and recover the shel
 
 test('retained live snapshots expire locally even when the next server poll is far away', async ({ page }) => {
   const fixedTime = new Date('2026-09-14T17:00:00Z');
+  await page.route('https://api.protomaps.com/**', route => route.fulfill({ json: {
+    version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#13242b' } }],
+  } }));
   await page.clock.install({ time: fixedTime });
   await page.addInitScript(() => localStorage.setItem('near-next:mode', 'live'));
   const snapshot = { ...createDemoBoard(defaultConfig, fixedTime), next_poll_after_s: 3600 };
@@ -68,8 +71,14 @@ test('retained live snapshots expire locally even when the next server poll is f
   });
   await page.goto('/');
   await expect(page.locator('.vehicle-row')).toHaveCount(6);
+  await expect(page.locator('.map-transit')).toHaveCount(2);
+  await page.getByRole('button', { name: /^Live Brown Line train/ }).click();
+  await expect(page.getByRole('region', { name: 'Brown Line train details' })).toContainText('Position reported');
   await expect(page.locator('.availability-counts strong')).toHaveText(['7', '12']);
-  await page.clock.fastForward(121_000);
+  await page.clock.fastForward(91_000);
+  await expect(page.locator('.map-transit, .map-selected-detail, .map-vehicle, .position-key')).toHaveCount(0);
+  await expect(page.locator('.map-stop-label')).toHaveCount(4);
+  await page.clock.fastForward(30_000);
   await expect(page.locator('.vehicle-row')).toHaveCount(0);
   await expect(page.locator('.availability-counts strong')).toHaveText(['7', '12']);
   await page.clock.fastForward(60_000);

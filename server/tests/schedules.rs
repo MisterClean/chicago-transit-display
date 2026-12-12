@@ -200,6 +200,7 @@ async fn no_key_uses_schedule_and_does_not_register_realtime_demand() {
     let board = state
         .board(
             BoardQuery {
+                include_positions: false,
                 selections: vec![selection()],
                 vehicle_rules: vec![],
                 origin: None,
@@ -246,6 +247,7 @@ async fn configured_realtime_never_fills_empty_predictions_with_schedules() {
     let board = state
         .board(
             BoardQuery {
+                include_positions: false,
                 selections: vec![selection()],
                 vehicle_rules: vec![],
                 origin: None,
@@ -320,6 +322,7 @@ async fn publication_preserves_previous_readers_and_failed_validation_preserves_
         .imports
         .insert(Operator::Cta, ImportState::Loading);
     let query = || BoardQuery {
+        include_positions: false,
         selections: vec![selection()],
         vehicle_rules: vec![],
         origin: None,

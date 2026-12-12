@@ -12,11 +12,19 @@ use prost::Message;
 use reqwest::Url;
 use std::{collections::HashMap, time::Duration};
 
+pub(crate) mod positions;
+
+// Pace both feeds within one rolling allowance, returning to the original
+// Trip Updates cadence when no board has a map open.
+fn request_spacing(limit: u32, positions: bool) -> i64 {
+    let feeds = if positions { 2 } else { 1 };
+    i64::from((86_400_u32 * feeds).div_ceil(limit.max(1)).max(30))
+}
+
 pub(crate) const PROVIDERS: [ProviderId; 2] = [ProviderId::CtaBus, ProviderId::CtaRail];
 const REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 
-// The fields used from the official GTFS Realtime protobuf schema. Prost skips
-// unneeded fields, including vehicle positions, alerts, and extensions.
+// Each collector decodes just the fields it uses from the GTFS Realtime schema.
 // Read only the outer framing first. Each entity is decoded and dropped separately.
 fn envelope(mut bytes: &[u8]) -> Result<(FeedHeader, Vec<&[u8]>), FeedError> {
     use prost::encoding::{WireType, decode_key, skip_field};
@@ -365,9 +373,15 @@ pub(crate) async fn collect(state: AppState, key: String) {
             state.cta_wake.notified().await;
             continue;
         }
-        let reserve =
-            crate::quota::reserve(state.data_dir.clone(), "cta", state.settings.cta_budget, 30)
-                .await;
+        let positions = crate::service::active(state.demand.lock().await.positions, Utc::now());
+        let limit = state.settings.cta_budget;
+        let reserve = crate::quota::reserve(
+            state.data_dir.clone(),
+            "cta",
+            limit,
+            request_spacing(limit, positions),
+        )
+        .await;
         match reserve {
             Ok(0) => {}
             Ok(wait) => {
