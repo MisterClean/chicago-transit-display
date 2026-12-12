@@ -23,7 +23,18 @@ No provider key is needed in the browser. Protomaps tiles are configured by the 
 
 ## Railway setup
 
-Use this repository's root Dockerfile and `railway.toml`. One always-on service serves the built website and the API on the same domain. The image binds Railway's injected `PORT`, checks readiness at `/health/ready`, and drops to UID 10001 before starting the web process. An attached volume at **`/data`** is required by the Railway configuration. Start with at least 2 GiB of volume space for a pilot. Two editions, the downloaded ZIP and SQLite's temporary tables can coexist during a refresh. Measure peak disk usage before choosing a longer-term allocation.
+Use this repository's root Dockerfile. One always-on service serves the built website and the API on the same domain. The image binds Railway's injected `PORT` and drops to UID 10001 before starting the web process. [Railway has deprecated Config as Code](https://docs.railway.com/config-as-code). The existing `railway.toml` is a reference for legacy deployments. For a new service, set the following in the host.
+
+| Deployment setting | Value |
+| --- | --- |
+| Build | Dockerfile at the repository root, default image entrypoint |
+| Replicas | One, sleeping off |
+| Persistent volume | Mount at `/data` before starting. Allow at least 2 GB for the pilot. |
+| Health check | `/health/ready` with a 120-second timeout |
+| Deployment drain | 20 seconds |
+| Restart | On failure, up to 10 retries |
+
+Two editions, the downloaded ZIP and SQLite's temporary tables can coexist during a refresh. Measure peak disk usage before choosing a longer-term allocation.
 
 | Setting | First-release value |
 | --- | --- |
@@ -34,7 +45,7 @@ Use this repository's root Dockerfile and `railway.toml`. One always-on service 
 | Ingress | Keep one replica and use HTTPS. Set `TRUST_RAILWAY_EDGE=true` only with Railway as the exclusive trusted ingress. The global request budget applies independently of client identity. |
 | Acceptance | Check `/health/ready` for HTTP readiness, then check operator coverage and sources in `/api/v1/capabilities` and request a real board. A ready HTTP server can still be downloading its first timetable. |
 
-For local container testing, build with `docker build -t chicago-display .` and run `docker run --rm -p 127.0.0.1:8080:8080 -v chicago-display-data:/data chicago-display`. The first cold start fetches public timetables. A live Railway deployment and a prolonged kiosk soak are separate release checks. [Railway volumes](https://docs.railway.com/volumes) · [Railway configuration schema](https://railway.com/railway.schema.json)
+For local container testing, build with `docker build -t chicago-display .` and run `docker run --rm -p 127.0.0.1:8080:8080 -v chicago-display-data:/data chicago-display`. The first cold start fetches public timetables. A live Railway deployment and a prolonged kiosk soak are separate release checks. [Railway volumes](https://docs.railway.com/volumes)
 
 ## Display subscriptions
 

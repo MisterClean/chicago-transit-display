@@ -134,7 +134,7 @@ For browser changes, run `npx playwright install chromium`, then `npm run test:e
 
 For an origin with no public ports, follow the [private hosting guide](docs/private-hosting.md). For a fleet of 1,000 always-on screens, see the [hosting cost comparison](docs/hosting-costs.md).
 
-The repository includes a Dockerfile and Railway configuration for **one always-on service with a persistent volume mounted at `/data`**. The server binds Railway's injected `PORT`. Store provider keys in runtime variables. The volume holds timetable editions and rolling request budgets. Board settings stay in each browser.
+Deploy the root Dockerfile as **one always-on display service with a persistent volume mounted at `/data`**. Apply the [service settings](server/README.md#railway-setup) in the host. The server binds Railway's injected `PORT`. Store provider keys in runtime variables. The volume holds timetable editions and rolling request budgets. Board settings stay in each browser.
 
 Before directing riders to a new instance, check `/health/ready`, inspect each operator's coverage in `/api/v1/capabilities`, and open a board with a real stop. HTTP readiness can succeed while the first timetable is importing. The image has been tested locally on Linux, including restart with a populated volume. Public-provider permissions and Railway acceptance checks remain open. [Railway setup and JSON-cache migration](server/README.md) · [Provider launch review](docs/mobility-compliance-review.md)
 
