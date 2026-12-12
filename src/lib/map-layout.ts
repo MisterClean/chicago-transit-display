@@ -1,29 +1,42 @@
-export type LabelPoint = { id: string; x: number; y: number; width: number; height: number };
-export type MapLabel = LabelPoint & { left: number; top: number; compact: boolean };
+export type MarkerPoint = { id: string; x: number; y: number; size: number };
+export type MapMarker = MarkerPoint & { left: number; top: number };
+type Box = { left: number; top: number; right: number; bottom: number };
 
-/** Place labels near their real coordinates, preserving clear geographic leader lines. */
-export function placeMapLabels(points: LabelPoint[], width: number, height: number, obstacles: { x: number; y: number; radius: number }[] = []): MapLabel[] {
-  const placed: MapLabel[] = [];
-  const blocked = [...obstacles, ...points.map(p => ({ x: p.x, y: p.y, radius: 8 }))];
+/** Keep isolated icons centered on their coordinates. At a busy intersection,
+ * the nearest free center is on the edge of a neighboring icon or control.
+ * Search only those edges, preserving input priority and a small clear gap. */
+export function placeMapMarkers(points: MarkerPoint[], width: number, height: number, obstacles: Box[] = []): MapMarker[] {
+  const placed: MapMarker[] = [];
+  const occupied = [...obstacles];
   for (const point of points) {
-    const findPosition = (w: number, h: number) => {
-      let best: { left: number; top: number; score: number } | undefined;
-      for (let top = 66; top <= height - h - 35; top += 20) {
-        for (let left = 12; left <= width - w - 12; left += 20) {
-          if (blocked.some(p => left < p.x + p.radius && left + w > p.x - p.radius && top < p.y + p.radius && top + h > p.y - p.radius)) continue;
-          if (placed.some(p => left < p.left + p.width + 10 && left + w + 10 > p.left && top < p.top + p.height + 10 && top + h + 10 > p.top)) continue;
-          const dx = Math.max(left - point.x, 0, point.x - left - w);
-          const dy = Math.max(top - point.y, 0, point.y - top - h);
-          const score = Math.hypot(dx, dy) + Math.hypot(left + w / 2 - point.x, top + h / 2 - point.y) * .1;
-          if (!best || score < best.score) best = { left, top, score };
-        }
+    const { x, y, size } = point;
+    const half = size / 2;
+    const maxX = width - size - 5, maxY = height - size - 80;
+    if (x < 0 || x > width || y < 0 || y > height - 38 || maxX < 5 || maxY < 52) continue;
+    const desiredX = x - half, desiredY = y - half;
+    const xs = [Math.max(5, Math.min(maxX, desiredX))];
+    const ys = [Math.max(52, Math.min(maxY, desiredY))];
+    for (const b of occupied) {
+      xs.push(b.left - size - 3, b.right + 3);
+      ys.push(b.top - size - 3, b.bottom + 3);
+    }
+    let best: MapMarker | undefined;
+    let score = Infinity;
+    for (const left of xs) {
+      if (left < 5 || left > maxX || (left - desiredX) ** 2 >= score) continue;
+      for (const top of ys) {
+        if (top < 52 || top > maxY) continue;
+        const distance = (left - desiredX) ** 2 + (top - desiredY) ** 2;
+        if (distance >= score) continue;
+        if (occupied.some(b => left < b.right + 3 && left + size + 3 > b.left &&
+          top < b.bottom + 3 && top + size + 3 > b.top)) continue;
+        score = distance;
+        best = { ...point, left, top };
       }
-      return best;
-    };
-    const full = findPosition(point.width, point.height);
-    const compact = !full;
-    const position = full ?? findPosition(44, 44);
-    placed.push({ ...point, width: compact ? 44 : point.width, height: compact ? 44 : point.height, left: position?.left ?? 12, top: position?.top ?? 66, compact });
+    }
+    if (!best) continue;
+    placed.push(best);
+    occupied.push({ left: best.left, top: best.top, right: best.left + size, bottom: best.top + size });
   }
   return placed;
 }

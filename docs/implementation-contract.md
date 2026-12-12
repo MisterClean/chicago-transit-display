@@ -18,7 +18,7 @@ type Selection = { id: string; place_id: string; route?: string; destination?: s
 type VehicleRule = { id: string; provider_id: 'divvy'; type: 'electric' | 'scooter'; radius_m: number; limit: number };
 type BoardQuery = { selections: Selection[]; vehicle_rules: VehicleRule[]; origin?: { lat: number; lon: number } };
 type BoardResponse = { schema_version: 1; server_time: string; next_poll_after_s: number; catalog_version: string; cards: BoardCard[]; providers: Provider[]; attributions: string[] };
-type Capabilities = { schema_version: 1; catalog_version: string; providers: Provider[]; geocoding: boolean; limits: { max_cards: number; max_radius_m: number } };
+type Capabilities = { delivery?: 1; schema_version: 1; catalog_version: string; providers: Provider[]; geocoding: boolean; limits: { max_cards: number; max_radius_m: number } };
 type Catalog = { version: string; places: Place[]; coverage_note: string };
 type GeocodeResponse = { candidates: { label: string; lat: number; lon: number }[]; message?: string };
 ```
@@ -26,6 +26,8 @@ type GeocodeResponse = { candidates: { label: string; lat: number; lon: number }
 ## Routes
 
 `GET /api/v1/capabilities`, `GET /api/v1/catalog` (and `GET /catalog/:version/places.json` alias), `POST /api/v1/board/query`, `POST /api/v1/geocode` with `{query:string}`, `/health/live`, `/health/ready`. JSON errors `{error:string}`. Backend defaults `127.0.0.1:3001`, frontend Vite 5173 with /api and /health proxy. No provider fetches directly from frontend. Query bounds 12 total cards, 3 rules, 2km rules, each event/rule limit 1–5. Coordinates Chicago region (lat 41.60–42.10, lon -88.00–-87.45). Unknown/removed place IDs produce removed cards; malformed requests produce 400.
+
+The [delivery extension](board-delivery.md) adds localized discovery, versioned vector tiles and incremental WebSocket and HTTP updates. A server advertising `delivery: 1` can serve a saved board without a catalog download. The original full-board endpoint stays available for older clients.
 
 ## Frontend integration
 
@@ -45,7 +47,7 @@ The desktop board uses equal-width list and map panes. `MobilityMap` also accept
 
 For transit, the server applies `selection.limit` per route/destination group, preserving a minimum of two observations per group for the map and bounding the response to 100 events per card. The list honors the requested per-group limit, while map labels show two. CTA predictions remain arrivals as supplied by the provider; scheduled Metra demo events remain explicitly scheduled. Live mode now supports imported CTA and Metra GTFS scheduled departures when realtime is not configured.
 
-Local route geometry lives at `/data/transit-routes.geojson` and is schema-validated by the browser. Layer toggles do not change board selections or upstream queries. Route shapes are static and do not establish current service availability.
+Rust compiles the public route geometry into versioned vector tiles. The browser validates the small manifest at `/api/v1/routes` and MapLibre requests tiles as needed. Layer toggles do not change board selections or upstream queries. Route shapes are static and do not establish current service availability.
 
 ## Schedule fallback
 

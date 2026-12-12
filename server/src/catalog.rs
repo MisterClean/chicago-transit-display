@@ -46,7 +46,7 @@ pub fn parse_cta(bus: &Value, rail: &Value) -> Result<Vec<Place>, &'static str> 
         };
         result.push(Place {
             id,
-            provider_id: "cta_bus".into(),
+            provider_id: ProviderId::CtaBus,
             source_id: sid,
             kind: "bus_stop".into(),
             name: r["public_nam"]
@@ -97,7 +97,7 @@ pub fn parse_cta(bus: &Value, rail: &Value) -> Result<Vec<Place>, &'static str> 
         .collect();
         let station = stations.entry(sid.into()).or_insert(Place {
             id: format!("cta:rail_station:{sid}"),
-            provider_id: "cta_rail".into(),
+            provider_id: ProviderId::CtaRail,
             source_id: sid.into(),
             kind: "rail_station".into(),
             name: r["station_name"]

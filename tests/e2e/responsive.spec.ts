@@ -1,3 +1,4 @@
+import { defaultConfig } from '../../src/lib/demo';
 import { expect, test } from '@playwright/test';
 
 test.beforeEach(async ({ page }) => {
@@ -18,6 +19,7 @@ for (const viewport of [{ width: 852, height: 903 }, { width: 390, height: 844 }
         const rect = element.getBoundingClientRect();
         return {
           height: rect.height,
+          divvy: element.classList.contains('divvy-card'),
           width: rect.width,
           rows: [...element.querySelectorAll('.arrival-row, .vehicle-row, .availability-counts')].map(row => {
             const bounds = row.getBoundingClientRect();
@@ -29,7 +31,7 @@ for (const viewport of [{ width: 852, height: 903 }, { width: 390, height: 844 }
     expect(geometry.pageWidth).toBeLessThanOrEqual(viewport.width);
     expect(geometry.cards.length).toBeGreaterThan(0);
     for (const card of geometry.cards) {
-      expect(card.height).toBeGreaterThanOrEqual(200);
+      expect(card.height).toBeGreaterThanOrEqual(card.divvy ? 72 : 200);
       expect(card.width).toBeLessThanOrEqual(viewport.width);
       for (const row of card.rows) {
         expect(row.top).toBeGreaterThanOrEqual(0);
@@ -49,9 +51,17 @@ for (const viewport of [{ width: 852, height: 903 }, { width: 390, height: 844 }
 
 test('short desktop pages rotate through all selected connections', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
+  // The Divvy panel is always visible. Add transit pins to force a second page.
+  await page.addInitScript(config => localStorage.setItem('near-next:board:v1', JSON.stringify(config)), {
+    ...defaultConfig,
+    selections: [...defaultConfig.selections, ...Array.from({ length: 5 }, (_, index) => ({
+      ...defaultConfig.selections[1], id: 'extra-' + index, destination: 'Extra ' + index,
+    }))],
+  });
   await page.route('https://api.protomaps.com/**', route => route.abort());
   await page.goto('/');
-  await expect(page.locator('.mobility-card')).toHaveCount(3);
+  await expect(page.locator('.divvy-card')).toHaveCount(3);
+  await expect(page.locator('.vehicle-row')).toHaveCount(6);
   await page.getByRole('button', { name: 'Next board page' }).click();
   await expect(page.getByRole('article', { name: 'E-bikes nearby, nearby e-bikes' })).toBeVisible();
   await page.getByRole('button', { name: 'Previous board page' }).click();

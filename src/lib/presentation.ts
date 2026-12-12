@@ -18,7 +18,7 @@ export function departureGroups(events: TransitEvent[], now: number, limit = 2) 
   const groups = new Map<string, { route: string; destination: string; color?: string; events: TransitEvent[] }>();
   for (const event of [...events].sort((a, b) => eventTime(a) - eventTime(b))) {
     if (freshnessState(event.freshness, now) === 'unavailable') continue;
-    if (eventTime(event) < now - 30_000 && !['delayed', 'unknown'].includes(event.status)) continue;
+    if (eventTime(event) < now && !['delayed', 'unknown'].includes(event.status)) continue;
     const key = `${event.route}\0${event.destination}`;
     if (!groups.has(key)) groups.set(key, { route: event.route, destination: event.destination, color: event.color, events: [] });
     const group = groups.get(key)!;

@@ -16,7 +16,7 @@ test('demo is explicit, accessible, and opens its sources dialog by keyboard', a
   await expect(page.getByRole('heading', { name: 'River North' })).toBeVisible();
   await expect(page.getByLabel('Data mode')).toHaveValue('demo');
   await expect(page.getByText('Sample arrivals & availability · not for trip planning')).toBeVisible();
-  await expect(page.locator('.mobility-card')).toHaveCount(5);
+  await expect(page.locator('.mobility-card')).toHaveCount(6);
   await page.getByRole('button', { name: 'Data sources and about' }).focus();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('dialog')).toBeVisible();
@@ -48,7 +48,7 @@ test('offline displays hide individual vehicle availability and recover the shel
   await context.setOffline(true);
   await expect(page.getByText(/You’re offline. Saved settings are safe/)).toBeVisible();
   await expect(page.locator('.vehicle-row')).toHaveCount(0);
-  await expect(page.getByText('Availability hidden while offline')).toBeVisible();
+  await expect(page.getByText('Availability hidden while offline')).toHaveCount(2);
   await context.setOffline(false);
   await expect(page.getByText('Preview with sample data')).toBeVisible();
   await expect(page.locator('.vehicle-row').first()).toBeVisible();
@@ -56,6 +56,9 @@ test('offline displays hide individual vehicle availability and recover the shel
 
 test('retained live snapshots expire locally even when the next server poll is far away', async ({ page }) => {
   const fixedTime = new Date('2026-09-14T17:00:00Z');
+  await page.route('https://api.protomaps.com/**', route => route.fulfill({ json: {
+    version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#13242b' } }],
+  } }));
   await page.clock.install({ time: fixedTime });
   await page.addInitScript(() => localStorage.setItem('near-next:mode', 'live'));
   const snapshot = { ...createDemoBoard(defaultConfig, fixedTime), next_poll_after_s: 3600 };
@@ -67,22 +70,32 @@ test('retained live snapshots expire locally even when the next server poll is f
     return route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
   });
   await page.goto('/');
-  await expect(page.locator('.vehicle-row')).toHaveCount(3);
-  await expect(page.locator('.availability-counts strong')).toHaveText(['7', '12']);
-  await page.clock.fastForward(121_000);
+  await expect(page.locator('.vehicle-row')).toHaveCount(6);
+  await expect(page.locator('.map-transit')).toHaveCount(2);
+  await page.getByRole('button', { name: /^Live Brown Line train/ }).click();
+  await expect(page.getByRole('region', { name: 'Brown Line train details' })).toContainText('Position reported');
+  await expect(page.locator('.availability-counts strong')).toHaveText(['7', '12', '—', '9']);
+  await page.clock.fastForward(91_000);
+  await expect(page.locator('.map-transit, .map-selected-detail, .map-vehicle, .position-key')).toHaveCount(0);
+  await expect(page.locator('.map-stop-label')).toHaveCount(4);
+  await page.clock.fastForward(30_000);
   await expect(page.locator('.vehicle-row')).toHaveCount(0);
-  await expect(page.locator('.availability-counts strong')).toHaveText(['7', '12']);
+  await expect(page.locator('.availability-counts strong')).toHaveText(['7', '12', '—', '9']);
   await page.clock.fastForward(60_000);
   await expect(page.locator('.arrival-time')).toHaveCount(0);
-  await expect(page.locator('.availability-counts')).toHaveCount(0);
+  await expect(page.locator('.availability-counts strong')).toHaveText(['7', '12', '—', '9']);
+  await expect(page.locator('.divvy-station .last-known')).toHaveText('Last known · 3 min ago');
   await expect(page.getByText('Waiting for fresh data')).toHaveCount(5);
+  await page.locator('.stop-shared_station').click();
+  await expect(page.locator('.map-selected-detail .availability-counts strong')).toHaveText(['7', '12', '—', '9']);
+  await expect(page.locator('.map-selected-detail .last-known')).toHaveText('Last known · 3 min ago');
 });
 
 for (const viewport of [{ width: 1920, height: 1080 }, { width: 1080, height: 1920 }, { width: 3840, height: 2160 }]) {
   test(`display fits ${viewport.width}×${viewport.height} without scrolling or clipped cards`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await page.goto('/');
-    await expect(page.locator('.mobility-card')).toHaveCount(5);
+    await expect(page.locator('.mobility-card')).toHaveCount(6);
     const geometry = await page.evaluate(() => ({
       width: document.documentElement.scrollWidth,
       height: document.documentElement.scrollHeight,

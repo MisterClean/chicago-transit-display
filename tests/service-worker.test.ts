@@ -17,7 +17,11 @@ test('a static data or legal notice update changes the offline cache without a J
     for (const [path, body] of Object.entries({ 'index.html': '<html></html>', 'favicon.svg': '<svg/>', 'data-notices.html': 'Notice v1', 'data/transit-routes.geojson': '{"imported_at":"2026-09-14"}' })) {
       writeFileSync(join(directory, 'dist', path), body);
     }
+    writeFileSync(join(directory, 'dist/assets/maplibre-gl-test.js'), 'test');
     const original = generate();
+    const worker = readFileSync(join(directory, 'dist/sw.js'), 'utf8');
+    expect(worker).not.toContain('transit-routes.geojson');
+    expect(worker).not.toContain('maplibre-gl-test.js');
     expect(original).toBeTruthy();
     expect(generate()).toBe(original);
     writeFileSync(join(directory, 'dist/data/transit-routes.geojson'), '{"imported_at":"2026-09-15"}');

@@ -5,10 +5,50 @@ use std::collections::HashSet;
 pub const MAX_CARDS: usize = 12;
 pub const CATALOG_VERSION: &str = "chicago-2026-09-14";
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderId {
+    CtaBus,
+    CtaRail,
+    Metra,
+    Divvy,
+    Lime,
+    Spin,
+    Unknown,
+}
+impl ProviderId {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::CtaBus => "cta_bus",
+            Self::CtaRail => "cta_rail",
+            Self::Metra => "metra",
+            Self::Divvy => "divvy",
+            Self::Lime => "lime",
+            Self::Spin => "spin",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionState {
+    Enabled,
+    Unavailable,
+    Pending,
+    Disabled,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActiveSource {
+    Realtime,
+    Schedule,
+    None,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Place {
     pub id: String,
-    pub provider_id: String,
+    pub provider_id: ProviderId,
     pub source_id: String,
     pub kind: String,
     pub name: String,
@@ -30,11 +70,11 @@ pub struct Catalog {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Provider {
-    pub id: String,
+    pub id: ProviderId,
     pub name: String,
-    pub connection_state: String,
+    pub connection_state: ConnectionState,
     pub realtime_configured: bool,
-    pub active_source: String,
+    pub active_source: ActiveSource,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub schedule: Option<crate::schedule::ScheduleInfo>,
     pub message: String,
@@ -42,6 +82,57 @@ pub struct Provider {
     pub terms_url: String,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Age {
+    Fresh,
+    Stale,
+    Unavailable,
+}
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CardState {
+    Ready,
+    Loading,
+    Empty,
+    Unavailable,
+    Stale,
+    NotConnected,
+    Removed,
+}
+/// A departure carries exactly one clock. Keep both v1 JSON keys for existing displays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventTime {
+    Prediction(DateTime<Utc>),
+    Schedule(DateTime<Utc>),
+}
+impl EventTime {
+    pub fn instant(self) -> DateTime<Utc> {
+        match self {
+            Self::Prediction(t) | Self::Schedule(t) => t,
+        }
+    }
+}
+impl Serialize for EventTime {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let (basis, expected, scheduled) = match self {
+            Self::Prediction(at) => ("prediction", Some(at), None),
+            Self::Schedule(at) => ("schedule", None, Some(at)),
+        };
+        let mut fields = serializer.serialize_struct("EventTime", 3)?;
+        fields.serialize_field("time_basis", basis)?;
+        fields.serialize_field("expected_at", &expected)?;
+        fields.serialize_field("scheduled_at", &scheduled)?;
+        fields.end()
+    }
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventKind {
+    Arrival,
+    Departure,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Freshness {
     pub fetched_at: DateTime<Utc>,
@@ -49,7 +140,7 @@ pub struct Freshness {
     pub source_observed_at: Option<DateTime<Utc>>,
     pub stale_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
-    pub state: String,
+    pub state: Age,
 }
 impl Freshness {
     pub fn new(
@@ -65,43 +156,60 @@ impl Freshness {
             source_observed_at: source,
             stale_at: basis + Duration::seconds(stale_s),
             expires_at: basis + Duration::seconds(expire_s),
-            state: "fresh".into(),
+            state: Age::Fresh,
         };
         value.update(now);
         value
     }
     pub fn update(&mut self, now: DateTime<Utc>) {
         self.state = if now >= self.expires_at {
-            "unavailable"
+            Age::Unavailable
         } else if now >= self.stale_at {
-            "stale"
+            Age::Stale
         } else {
-            "fresh"
-        }
-        .into();
+            Age::Fresh
+        };
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct TransitEvent {
     pub id: String,
     pub route: String,
     pub destination: String,
-    pub expected_at: Option<DateTime<Utc>>,
-    pub scheduled_at: Option<DateTime<Utc>>,
-    pub time_basis: String,
-    pub status: String,
+    #[serde(flatten)]
+    pub time: EventTime,
+    pub status: &'static str,
     pub approaching: bool,
-    pub event_kind: String,
+    pub event_kind: EventKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     pub freshness: Freshness,
 }
 
+#[derive(Clone)]
 pub struct CtaSnapshot {
     pub freshness: Freshness,
     pub rail_mapped: bool,
     pub stops: std::collections::HashMap<String, Vec<TransitEvent>>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct TransitPosition {
+    pub id: String,
+    pub provider_id: ProviderId,
+    pub route: String,
+    pub lat: f64,
+    pub lon: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bearing: Option<f32>,
+    pub freshness: Freshness,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PositionSnapshot {
+    pub freshness: Freshness,
+    pub vehicles: Vec<TransitPosition>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -132,8 +240,8 @@ pub struct BoardCard {
     pub kind: String,
     pub title: String,
     pub subtitle: String,
-    pub provider_id: String,
-    pub state: String,
+    pub provider_id: ProviderId,
+    pub state: CardState,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -149,6 +257,39 @@ pub struct BoardCard {
     pub schedule: Option<crate::schedule::ScheduleInfo>,
 }
 impl BoardCard {
+    pub fn set(&mut self, state: CardState, message: impl Into<String>) {
+        self.state = state;
+        self.message = Some(message.into());
+    }
+    pub fn observation(
+        &mut self,
+        mut fresh: Freshness,
+        now: DateTime<Utc>,
+        empty: bool,
+        failed: bool,
+    ) {
+        fresh.update(now);
+        self.state = match fresh.state {
+            Age::Unavailable => CardState::Unavailable,
+            Age::Stale => CardState::Stale,
+            Age::Fresh if failed => CardState::Stale,
+            Age::Fresh if empty => CardState::Empty,
+            Age::Fresh => CardState::Ready,
+        };
+        self.freshness = Some(fresh);
+        match self.state {
+            CardState::Unavailable => {
+                self.message = Some("The last observation expired. Waiting for fresh data.".into())
+            }
+            CardState::Stale if failed => {
+                self.message = Some(
+                    "The latest refresh failed. Showing the last observation until it expires."
+                        .into(),
+                )
+            }
+            _ => {}
+        }
+    }
     pub fn placeholder(id: &str, place: Option<Place>) -> Self {
         Self {
             id: id.into(),
@@ -162,8 +303,8 @@ impl BoardCard {
                 .unwrap_or_default(),
             provider_id: place
                 .as_ref()
-                .map_or("unknown".into(), |p| p.provider_id.clone()),
-            state: "loading".into(),
+                .map_or(ProviderId::Unknown, |p| p.provider_id),
+            state: CardState::Loading,
             message: None,
             place,
             events: vec![],
@@ -176,7 +317,7 @@ impl BoardCard {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Selection {
     pub id: String,
@@ -185,11 +326,11 @@ pub struct Selection {
     pub destination: Option<String>,
     pub limit: usize,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VehicleRule {
     pub id: String,
-    pub provider_id: String,
+    pub provider_id: ProviderId,
     #[serde(rename = "type")]
     pub vehicle_type: String,
     pub radius_m: u32,
@@ -209,13 +350,33 @@ impl Origin {
             && (-88.00..=-87.45).contains(&self.lon)
     }
 }
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoardQuery {
+    #[serde(default)]
+    pub include_positions: bool,
     pub selections: Vec<Selection>,
     pub vehicle_rules: Vec<VehicleRule>,
     pub origin: Option<Origin>,
 }
+impl Selection {
+    pub fn limit_events(
+        &self,
+        events: impl Iterator<Item = TransitEvent>,
+    ) -> impl Iterator<Item = TransitEvent> {
+        let mut counts = std::collections::HashMap::new();
+        events
+            .filter(move |e| {
+                let count = counts
+                    .entry((e.route.clone(), e.destination.clone()))
+                    .or_insert(0);
+                *count += 1;
+                *count <= self.limit.max(2)
+            })
+            .take(100)
+    }
+}
+
 fn valid_id(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 128
@@ -254,7 +415,7 @@ impl BoardQuery {
         for rule in &self.vehicle_rules {
             if !valid_id(&rule.id)
                 || !ids.insert(&rule.id)
-                || rule.provider_id != "divvy"
+                || rule.provider_id != ProviderId::Divvy
                 || !["electric", "scooter"].contains(&rule.vehicle_type.as_str())
                 || !(100..=2000).contains(&rule.radius_m)
                 || !(1..=5).contains(&rule.limit)
@@ -268,6 +429,8 @@ impl BoardQuery {
 
 #[derive(Serialize)]
 pub struct BoardResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transit_positions: Option<PositionSnapshot>,
     pub schema_version: u8,
     pub server_time: DateTime<Utc>,
     pub next_poll_after_s: u32,

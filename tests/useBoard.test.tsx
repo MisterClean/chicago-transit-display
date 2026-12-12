@@ -106,6 +106,23 @@ describe('board requests and recovery', () => {
     expect(current.board).toBeNull();
   });
 
+  it('requests positions only for visible CTA maps without sending a fixed board origin', async () => {
+    const requests: unknown[] = [];
+    localStorage.setItem('near-next:board:v1', JSON.stringify({ ...defaultConfig, vehicle_rules: [] }));
+    vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+      if (url.endsWith('/capabilities')) return respond(capabilities());
+      if (url.endsWith('/catalog')) return respond(demoCatalog);
+      requests.push(JSON.parse(options.body as string));
+      return respond(createDemoBoard(defaultConfig));
+    }));
+    await act(async () => root.render(<Harness />));
+    expect(requests[0]).toHaveProperty('include_positions', true);
+    expect(requests[0]).not.toHaveProperty('origin');
+    await act(async () => current.setConfig(previous => ({ ...previous, preferences: { ...previous.preferences, show_map: false } })));
+    expect(requests).toHaveLength(2);
+    expect(requests[1]).not.toHaveProperty('include_positions');
+  });
+
   it('keeps successful snapshots stale after failure and does not refetch for presentation changes', async () => {
     localStorage.setItem('near-next:mode', 'live');
     let failBoard = false;
@@ -126,6 +143,7 @@ describe('board requests and recovery', () => {
     expect(current.error).toMatch(/503/);
     expect(current.board?.server_time).toBe(snapshot.server_time);
     expect(current.board?.cards.every(card => card.state === 'stale')).toBe(true);
+    expect(current.board?.transit_positions).toBeUndefined();
     expect(current.board?.cards[0].freshness?.expires_at).toBe(snapshot.cards[0].freshness?.expires_at);
   });
 
@@ -151,4 +169,62 @@ describe('board requests and recovery', () => {
     expect(current.board?.cards).toEqual([]);
     expect(requests[2]).toMatchObject({ origin: { lat: 41.95, lon: -87.68 } });
   });
+});
+
+it('pauses hidden displays and revalidates once when visible', async () => {
+  let visibility = 'visible';
+  vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility as DocumentVisibilityState);
+  const fetchMock = vi.fn(async (url: string) => respond(url.endsWith('catalog') ? demoCatalog : url.endsWith('capabilities') ? capabilities() : createDemoBoard(defaultConfig)));
+  vi.stubGlobal('fetch', fetchMock);
+  await act(async () => root.render(<Harness />));
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  visibility = 'hidden';
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  await act(async () => { await vi.advanceTimersByTimeAsync(180_000); });
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  visibility = 'visible';
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  expect(fetchMock).toHaveBeenCalledTimes(4);
+});
+
+it('keeps a server retry deadline through manual refresh', async () => {
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  let attempts = 0;
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.endsWith('catalog')) return respond(demoCatalog);
+    if (url.endsWith('capabilities')) return respond(capabilities());
+    attempts++;
+    return attempts === 1 ? new Response(null, {status: 429, headers: {'Retry-After': '90'}}) : respond(createDemoBoard(defaultConfig));
+  }));
+  await act(async () => root.render(<Harness />));
+  await act(async () => current.refresh());
+  await act(async () => { await vi.advanceTimersByTimeAsync(89_999); });
+  expect(attempts).toBe(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(attempts).toBe(2);
+  expect(current.board).not.toBeNull();
+});
+
+it('uses the compact HTTP fallback without fetching the regional catalog', async () => {
+  vi.stubGlobal('WebSocket', undefined);
+  const snapshot = createDemoBoard(defaultConfig);
+  const requests: { query: unknown; revisions: string[] }[] = [];
+  const revisions = Array(snapshot.cards.length + 2).fill('a'.repeat(32));
+  const fetchMock = vi.fn(async (url: string, options: RequestInit) => {
+    if (url.endsWith('capabilities')) return respond({ ...capabilities(), delivery: 1 });
+    expect(url).toBe('/api/v1/board/updates');
+    requests.push(JSON.parse(options.body as string));
+    const frame = { seq: 0, revisions, server_time: snapshot.server_time, next_poll_after_s: 30 };
+    return respond(requests.length === 1 ? { ...frame, metadata: snapshot, positions: snapshot.transit_positions ?? null, cards: snapshot.cards }
+      : { ...frame, cards: snapshot.cards.map(() => null) });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  await act(async () => root.render(<Harness />));
+  expect(current.board?.cards).toEqual(snapshot.cards);
+  expect(current.catalog.localized).toBe(true);
+  expect(requests[0].revisions).toEqual([]);
+  await act(async () => { await vi.advanceTimersByTimeAsync(34_000); });
+  expect(requests[1].revisions).toEqual(revisions);
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(current.board?.cards).toEqual(snapshot.cards);
 });

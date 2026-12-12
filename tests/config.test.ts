@@ -89,3 +89,12 @@ describe('portable board configuration', () => {
     expect(JSON.stringify(resetConfig())).toBe(expected);
   });
 });
+
+it('shares each display view and still accepts boards saved before the view selector', () => {
+  const original = config();
+  expect(importConfig(JSON.stringify(original))).toEqual(original);
+  for (const view of ['board', 'panels', 'timeline'] as const) {
+    const url = new URL(displayLink({ ...original, preferences: { ...original.preferences, view } }));
+    expect(configFromHash(url.hash)?.preferences.view).toBe(view);
+  }
+});

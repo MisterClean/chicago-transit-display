@@ -1,35 +1,22 @@
-//! Optional manual import; the server also refreshes schedules automatically.
-use near_and_next_server::schedule::refresh::{DEFAULT_PATH, download, from_archives, save_atomic};
-use std::path::PathBuf;
-
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! Install a validated official archive into the local schedule directory.
+use near_and_next_server::schedule::{Error, Operator, refresh};
+fn main() -> Result<(), Error> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if ![0, 1, 3].contains(&args.len()) {
-        return Err("Usage: import-schedules [output.json [cta.zip metra.zip]]".into());
-    }
-    let output = args
-        .first()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(DEFAULT_PATH));
-    let store = if args.len() == 3 {
-        from_archives(&PathBuf::from(&args[1]), &PathBuf::from(&args[2]))?
-    } else {
-        download().await?
+    let [dir, op, archive] = args.as_slice() else {
+        return Err("Usage: import-schedules DATA_DIR cta|metra ARCHIVE.zip".into());
     };
-    save_atomic(&store, &output)?;
-    for feed in &store.feeds {
-        println!(
-            "{}: {} mapped stops, service {} through {}",
-            feed.operator,
-            feed.stops.len(),
-            feed.info.coverage_start,
-            feed.info.coverage_end
-        );
+    let operator = Operator::ALL
+        .into_iter()
+        .find(|o| Some(o.name()) == op.to_str())
+        .ok_or("unknown operator")?;
+    let file = std::fs::File::open(archive)?;
+    if file.metadata()?.len() > 150_000_000 {
+        return Err("schedule archive too large".into());
     }
+    let feed = refresh::install(std::path::Path::new(dir), operator, file)?;
     println!(
-        "Wrote {}. Restart the server to load this manual import immediately.",
-        output.display()
+        "Installed {} through {}",
+        feed.info.version, feed.info.coverage_end
     );
     Ok(())
 }

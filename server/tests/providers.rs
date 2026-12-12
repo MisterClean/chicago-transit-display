@@ -73,7 +73,7 @@ fn station_record_age_overrides_fresh_feed_envelope() {
     let mut r = station();
     r["last_reported"] = json!(86400);
     let parsed = parse_station_status(&gbfs(json!({"stations":[r]})), &types(), now()).unwrap();
-    assert_eq!(parsed["test-station"].freshness.state, "unavailable");
+    assert_eq!(parsed["test-station"].freshness.state, Age::Unavailable);
 }
 #[test]
 fn vehicles_require_positive_availability_type_and_undocked_status() {
@@ -132,12 +132,10 @@ fn rail_prediction(id: &str, destination: &str, minutes: i64) -> TransitEvent {
         id: id.into(),
         route: "Brown".into(),
         destination: destination.into(),
-        expected_at: Some(now() + Duration::minutes(minutes)),
-        scheduled_at: None,
-        time_basis: "prediction".into(),
-        status: "normal".into(),
+        time: EventTime::Prediction(now() + Duration::minutes(minutes)),
+        status: "normal",
         approaching: false,
-        event_kind: "arrival".into(),
+        event_kind: EventKind::Arrival,
         color: None,
         freshness: Freshness::new(now(), Some(now()), 90, 180),
     }
@@ -153,22 +151,27 @@ async fn shared_cta_failure_keeps_predictions_stale_until_expiry_and_preserves_d
     .unwrap();
     {
         let mut cache = state.cache.write().await;
-        cache.cta = Some(CtaSnapshot {
-            rail_mapped: true,
-            freshness: Freshness::new(now(), Some(now()), 90, 180),
-            stops: HashMap::from([(
-                "cta:rail_station:40460".into(),
-                vec![rail_prediction("rail", "Loop", 5)],
-            )]),
-        });
+        cache.cta = Some(
+            CtaSnapshot {
+                rail_mapped: true,
+                freshness: Freshness::new(now(), Some(now()), 90, 180),
+                stops: HashMap::from([(
+                    "cta:rail_station:40460".into(),
+                    vec![rail_prediction("rail", "Loop", 5)],
+                )]),
+            }
+            .into(),
+        );
         cache
             .failed
-            .insert("cta_bus".into(), "The provider could not be reached.");
+            .insert(ProviderId::CtaBus, "The provider could not be reached.");
         cache
             .failed
-            .insert("cta_rail".into(), "The provider could not be reached.");
+            .insert(ProviderId::CtaRail, "The provider could not be reached.");
         cache.vehicles =
-            parse_vehicles(&gbfs(json!({"bikes":[vehicle("nearby")]})), &types(), now()).unwrap();
+            parse_vehicles(&gbfs(json!({"bikes":[vehicle("nearby")]})), &types(), now())
+                .unwrap()
+                .into();
         cache.vehicles_freshness = Some(Freshness::new(now(), Some(now()), 90, 120));
     }
     let query = serde_json::from_value(json!({
@@ -176,18 +179,24 @@ async fn shared_cta_failure_keeps_predictions_stale_until_expiry_and_preserves_d
         "vehicle_rules":[{"id":"bike","provider_id":"divvy","type":"electric","radius_m":1000,"limit":1}],
         "origin":{"lat":41.89,"lon":-87.635}
     })).unwrap();
-    let board = state.board(query, now()).await;
-    assert_eq!(board.cards[0].state, "stale");
+    let board = state.board(query, now()).await.unwrap();
+    assert_eq!(board.cards[0].state, CardState::Stale);
     assert_eq!(board.cards[0].events.len(), 1);
-    assert_eq!(board.cards[1].state, "ready");
+    assert_eq!(board.cards[1].state, CardState::Ready);
     let expired = state
         .board(
             selection("cta:rail_station:40460"),
             now() + Duration::seconds(181),
         )
-        .await;
-    assert_eq!(expired.cards[0].state, "unavailable");
+        .await
+        .unwrap();
+    assert_eq!(expired.cards[0].state, CardState::Unavailable);
     assert!(expired.cards[0].events.is_empty());
+    state
+        .cache
+        .write()
+        .await
+        .cleanup(now() + Duration::seconds(181));
     assert!(
         state
             .cache
@@ -209,17 +218,20 @@ async fn different_stops_share_demand_and_it_expires_when_idle() {
     })
     .unwrap();
     for stop in ["cta:bus_stop:4626", "cta:rail_station:40460"] {
-        let board = state.board(selection(stop), now()).await;
-        assert_eq!(board.cards[0].state, "loading");
+        let board = state.board(selection(stop), now()).await.unwrap();
+        assert_eq!(board.cards[0].state, CardState::Loading);
         assert_eq!(board.next_poll_after_s, 5);
     }
-    assert_eq!(state.cache.read().await.cta_demand, Some(now()));
+    assert_eq!(state.demand.lock().await.cta, Some(now()));
     state
         .cache
         .write()
         .await
         .cleanup(now() + Duration::seconds(301));
-    assert!(state.cache.read().await.cta_demand.is_none());
+    assert!(!near_and_next_server::service::active(
+        state.demand.lock().await.cta,
+        now() + Duration::seconds(301)
+    ));
 }
 
 #[tokio::test]
@@ -234,21 +246,29 @@ async fn nearest_vehicles_are_ranked_before_limit_and_disappearing_entities_are_
     let root = gbfs(json!({"bikes":[farther,vehicle("nearer")]}));
     {
         let mut cache = state.cache.write().await;
-        cache.vehicles = parse_vehicles(&root, &types(), now()).unwrap();
+        cache.vehicles = parse_vehicles(&root, &types(), now()).unwrap().into();
         cache.vehicles_freshness = Some(Freshness::new(now(), Some(now()), 90, 120));
     }
     let query = || {
         serde_json::from_value(json!({"selections":[],"vehicle_rules":[{"id":"rule","provider_id":"divvy","type":"electric","radius_m":2000,"limit":1}],"origin":{"lat":41.89,"lon":-87.635}})).unwrap()
     };
     assert_eq!(
-        state.board(query(), now()).await.cards[0].vehicles[0].id,
+        state.board(query(), now()).await.unwrap().cards[0].vehicles[0].id,
         "nearer"
     );
     state.cache.write().await.vehicles =
-        parse_vehicles(&gbfs(json!({"bikes":[]})), &types(), now()).unwrap();
-    assert_eq!(state.board(query(), now()).await.cards[0].state, "empty");
-    let board = state.board(query(), now() + Duration::seconds(121)).await;
-    assert_eq!(board.cards[0].state, "unavailable");
+        parse_vehicles(&gbfs(json!({"bikes":[]})), &types(), now())
+            .unwrap()
+            .into();
+    assert_eq!(
+        state.board(query(), now()).await.unwrap().cards[0].state,
+        CardState::Empty
+    );
+    let board = state
+        .board(query(), now() + Duration::seconds(121))
+        .await
+        .unwrap();
+    assert_eq!(board.cards[0].state, CardState::Unavailable);
     assert!(board.cards[0].vehicles.is_empty());
 }
 
@@ -265,12 +285,13 @@ async fn stale_nearest_vehicle_cannot_hide_a_fresh_farther_vehicle() {
     stale["last_reported"] = json!((now() - Duration::seconds(95)).timestamp());
     {
         let mut cache = state.cache.write().await;
-        cache.vehicles =
-            parse_vehicles(&gbfs(json!({"bikes":[stale,farther]})), &types(), now()).unwrap();
+        cache.vehicles = parse_vehicles(&gbfs(json!({"bikes":[stale,farther]})), &types(), now())
+            .unwrap()
+            .into();
         cache.vehicles_freshness = Some(Freshness::new(now(), Some(now()), 90, 120));
     }
     let query = serde_json::from_value(json!({"selections":[],"vehicle_rules":[{"id":"rule","provider_id":"divvy","type":"electric","radius_m":2000,"limit":1}],"origin":{"lat":41.89,"lon":-87.635}})).unwrap();
-    let board = state.board(query, now()).await;
+    let board = state.board(query, now()).await.unwrap();
     assert_eq!(board.cards[0].vehicles[0].id, "fresh-farther");
 }
 
@@ -290,14 +311,17 @@ async fn board_keeps_two_predictions_per_direction_even_with_a_one_entry_list_li
             )
         })
         .collect();
-    state.cache.write().await.cta = Some(CtaSnapshot {
-        rail_mapped: true,
-        freshness: Freshness::new(now(), Some(now()), 90, 180),
-        stops: HashMap::from([("cta:rail_station:40460".into(), records)]),
-    });
+    state.cache.write().await.cta = Some(
+        CtaSnapshot {
+            rail_mapped: true,
+            freshness: Freshness::new(now(), Some(now()), 90, 180),
+            stops: HashMap::from([("cta:rail_station:40460".into(), records)]),
+        }
+        .into(),
+    );
     let mut query = selection("cta:rail_station:40460");
     query.selections[0].limit = 1;
-    let board = state.board(query, now()).await;
+    let board = state.board(query, now()).await.unwrap();
     assert_eq!(board.cards[0].events.len(), 4);
     for destination in ["Kimball", "Loop"] {
         assert_eq!(
