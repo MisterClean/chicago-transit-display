@@ -1,0 +1,29 @@
+name: Check GTFS route geometry
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '27 11 * * 1,4'
+permissions:
+  contents: read
+concurrency: check-route-geometry
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Generate and validate route geometry
+        run: cargo run --release --locked --manifest-path server/Cargo.toml --bin import-routes
+      - name: Verify compiled tiles
+        run: REQUIRE_ROUTE_GEOMETRY=1 cargo test --release --locked --manifest-path server/Cargo.toml --lib tiles::tests
+      - name: Retain only route IDs and fingerprints between checks
+        uses: actions/cache@v4
+        with:
+          path: .cache/routes/fingerprints.json
+          key: route-fingerprints-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: route-fingerprints-v1-
+      - name: Compare against the previous successful check
+        run: node scripts/check-route-changes.mjs

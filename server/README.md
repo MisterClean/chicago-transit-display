@@ -6,6 +6,8 @@ From the repository root (Rust 1.94):
 
 ```sh
 cp server/.env.example server/.env
+# Optional for local map lines. Docker runs the importer automatically.
+cargo run --locked --release --manifest-path server/Cargo.toml --bin import-routes
 cargo run --manifest-path server/Cargo.toml --bin near-and-next-server
 ```
 
@@ -79,6 +81,10 @@ The [Divvy 2.3 discovery feed](https://gbfs.divvybikes.com/gbfs/2.3/gbfs.json), 
 Metra stations come from its [official schedule archive](https://schedules.metrarail.com/gtfs/schedule.zip). The schedule importer supplies real published departures without realtime credentials. During the first schedule download, Metra shows a loading state. Metra realtime requires a separate adapter.
 
 Keep Geocodio disabled for a public launch until account-use eligibility, privacy conditions and underlying-source attribution are resolved; see the launch review. [Geocodio's current API reference](https://www.geocod.io/docs/) specifies the v2 endpoint. Submitted address lookup is limited to one in-flight request and one submission every two seconds across the process. There is no persistent address cache or query logging. Add appropriate authenticated edge limits for a publicly exposed deployment; the process-wide limits are not user authentication.
+
+## Route overlay
+
+The [geometry batch and export instructions](../docs/route-geometry.md) cover all three static feeds, the twice-weekly change check, source validation, shapefile export and tile compilation. The running server only serves prebuilt tiles. An overlay update requires a rebuild.
 
 ## Catalog refresh
 

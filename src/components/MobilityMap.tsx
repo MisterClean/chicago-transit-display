@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Map as LibreMap } from 'maplibre-gl';
+import type { Map as LibreMap, VectorTileSource } from 'maplibre-gl';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { LocateFixed, MapPin, Minus, Plus, X } from 'lucide-react';
 import type { BoardCard, Origin, Place, Selection, DistanceUnit, PositionSnapshot } from '../lib/types';
@@ -23,7 +23,10 @@ type Props = {
   catalogVersion?: string;
   positions?: PositionSnapshot; focusKey?: number; selections?: Selection[];
 };
-const layerNames = { bus: 'CTA bus', rail: 'CTA rail', metra: 'Metra' } as const;
+const layerNames = { bus: 'CTA bus', rail: 'CTA rail', metra: 'Metra', pace: 'Suburban bus' } as const;
+const routeKinds = Object.keys(layerNames) as (keyof typeof layerNames)[];
+const routesRefreshMs = 5 * 60_000;
+const contextOpacity = { bus: .13, rail: .45, metra: .38, pace: .32 };
 
 function MapCardInfo({ card, now, online, timeFormat }: { card: BoardCard; now: number; online: boolean; timeFormat: '12h' | '24h' }) {
   if (card.kind === 'shared_station') return <DockInventory card={card} now={now} online={online} />;
@@ -50,7 +53,8 @@ export default function MobilityMap({ origin, places, rides, positions, unit, ca
   const [attempt, setAttempt] = useState(0);
   const [routes, setRoutes] = useState<RouteCollection>();
   const [routesError, setRoutesError] = useState(false);
-  const [layers, setLayers] = useState({ bus: true, rail: true, metra: true });
+  const installedRoutes = useRef<RouteCollection | undefined>(undefined);
+  const [layers, setLayers] = useState({ bus: true, rail: true, metra: true, pace: true });
   const [selected, setSelected] = useState<string>();
   const selectedTrigger = useRef<HTMLButtonElement | null>(null);
   const detailClose = useRef<HTMLButtonElement>(null);
@@ -76,6 +80,14 @@ export default function MobilityMap({ origin, places, rides, positions, unit, ca
     }
     return pins;
   }, [places, selections]);
+  const pinnedRoutes = useMemo(() => {
+    const grouped: Record<keyof typeof layerNames, string[]> = { bus: [], rail: [], metra: [], pace: [] };
+    for (const place of places) {
+      const kind = place.provider_id === 'cta_bus' ? 'bus' : place.provider_id === 'cta_rail' ? 'rail' : place.provider_id === 'metra' ? 'metra' : undefined;
+      if (kind) grouped[kind].push(...(pinnedLines.get(place.id) ?? []));
+    }
+    return grouped;
+  }, [places, pinnedLines]);
   const visibleVehicles = rides ? [...rides.values()] : [];
   const fresh = online && positions && freshnessState(positions.freshness, now) === 'fresh';
   const transit = useMemo(() => {
@@ -98,9 +110,31 @@ export default function MobilityMap({ origin, places, rides, positions, unit, ca
   useEffect(() => {
     if (editing || (!key && !customStyle)) return;
     let active = true;
+    let pending = false;
+    let lastRequest = 0;
+    const controller = new AbortController();
     setRoutesError(false);
-    void loadRoutes().then(data => { if (active) setRoutes(data); }).catch(() => { if (active) setRoutesError(true); });
-    return () => { active = false; };
+    const refresh = async () => {
+      if (pending) return;
+      pending = true;
+      lastRequest = Date.now();
+      try {
+        const data = await loadRoutes(controller.signal);
+        if (active) {
+          setRoutes(previous => previous?.version === data.version && previous.imported_at === data.imported_at
+            && previous.minzoom === data.minzoom && previous.maxzoom === data.maxzoom ? previous : data);
+          setRoutesError(false);
+        }
+      } catch { if (active) setRoutesError(true); }
+      finally { pending = false; }
+    };
+    const visible = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastRequest >= routesRefreshMs) void refresh();
+    };
+    void refresh();
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, routesRefreshMs);
+    document.addEventListener('visibilitychange', visible);
+    return () => { active = false; controller.abort(); clearInterval(timer); document.removeEventListener('visibilitychange', visible); };
   }, [attempt, editing, key, customStyle]);
 
   useEffect(() => {
@@ -182,22 +216,46 @@ export default function MobilityMap({ origin, places, rides, positions, unit, ca
   useEffect(() => {
     const instance = map.current;
     if (!instance || !routes || !generation || editing || !instance.getStyle()) return;
-    if (!instance.getSource('transit-routes')) instance.addSource('transit-routes', {
-      type: 'vector', minzoom: routes.minzoom, maxzoom: routes.maxzoom,
-      tiles: [location.origin + '/api/v1/tiles/' + routes.version + '/{z}/{x}/{y}'],
-    });
-    const lines = [...new Set([...pinnedLines.values()].flat())];
-    for (const kind of ['bus', 'rail', 'metra'] as const) {
-      const id = `transit-${kind}`;
-      if (!instance.getLayer(id)) {
-        instance.addLayer({ id, type: 'line', source: 'transit-routes', 'source-layer': 'routes', filter: ['==', ['get', 'kind'], kind], layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': kind === 'bus' ? '#537fe6' : ['get', 'color'], 'line-width': kind === 'bus' ? 3 : 4, ...(kind === 'metra' ? { 'line-dasharray': [3, 1.5] } : {}) } });
+    let source = instance.getSource('transit-routes') as VectorTileSource | undefined;
+    const previous = installedRoutes.current;
+    if (source && previous && (previous.minzoom !== routes.minzoom || previous.maxzoom !== routes.maxzoom)) {
+      for (const kind of routeKinds) for (const suffix of ['', '-selected']) {
+        const id = `transit-${kind}${suffix}`;
+        if (instance.getLayer(id)) instance.removeLayer(id);
       }
-      const field = kind === 'rail' ? 'name' : 'route';
-      const highlighted = kind === 'rail' ? lines.map(line => line + ' Line') : lines;
-      instance.setPaintProperty(id, 'line-opacity', ['case', ['in', ['get', field], ['literal', highlighted]], .98, kind === 'bus' ? .06 : .19]);
+      instance.removeSource('transit-routes');
+      source = undefined;
+    }
+    const tiles = [location.origin + '/api/v1/tiles/' + routes.version + '/{z}/{x}/{y}'];
+    if (!source) instance.addSource('transit-routes', {
+      type: 'vector', minzoom: routes.minzoom, maxzoom: routes.maxzoom, tiles,
+    });
+    else if (previous?.version !== routes.version) source.setTiles(tiles);
+    installedRoutes.current = routes;
+    // Every selected route is drawn above all contextual networks, including
+    // networks belonging to another operator with the same route number.
+    for (const selected of [false, true]) for (const kind of routeKinds) {
+      const id = `transit-${kind}${selected ? '-selected' : ''}`;
+      if (!instance.getLayer(id)) {
+        instance.addLayer({
+          id, type: 'line', source: 'transit-routes', 'source-layer': 'routes',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: {
+            'line-color': kind === 'bus' ? '#537fe6' : kind === 'pace' ? '#2a9d8f' : ['get', 'color'],
+            // Grow with the baked track spacing around the Loop.
+            'line-width': kind === 'bus' || kind === 'pace' ? 3
+              : ['interpolate', ['linear'], ['zoom'], 12, selected ? 2.5 : 1.3, 14, selected ? 2.7 : 1.7, 15, 3, 16, 4, 18, 5],
+            'line-opacity': selected ? .98 : contextOpacity[kind],
+            ...(kind === 'metra' ? { 'line-dasharray': [3, 1.5] } : {}),
+          },
+        });
+      }
+      instance.setFilter(id, selected
+        ? ['all', ['==', ['get', 'kind'], kind], ['in', ['get', 'route'], ['literal', pinnedRoutes[kind]]]]
+        : ['==', ['get', 'kind'], kind]);
       instance.setLayoutProperty(id, 'visibility', layers[kind] ? 'visible' : 'none');
     }
-  }, [routes, generation, layers, pinnedLines]);
+  }, [routes, generation, layers, pinnedRoutes]);
 
   const instance = map.current;
   const width = container.current?.clientWidth ?? 0;
@@ -308,7 +366,7 @@ export default function MobilityMap({ origin, places, rides, positions, unit, ca
         {layers.bus && <TransitSymbol rail={false} />}{layers.rail && <TransitSymbol rail />}
         {mode === 'demo' ? 'Demo vehicles' : `CTA positions · ${age}s ago`}
       </div>}
-      {!editing && <div className="map-bottom-note">{routesError ? <><span>Route lines unavailable</span><button onClick={() => setAttempt(v => v + 1)}>Retry</button></> : <span>Route paths{routes ? ` · ${new Date(routes.imported_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : ' loading…'} · may exclude detours</span>}</div>}
+      {!editing && <div className="map-bottom-note">{routesError ? <><span>{routes ? 'Route update unavailable · saved paths' : 'Route lines unavailable'}</span><button onClick={() => setAttempt(v => v + 1)}>Retry</button></> : <span>Route paths{routes ? ` · ${new Date(routes.imported_at).toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric' })}` : ' loading…'} · may exclude detours</span>}</div>}
     </>}
     {status !== 'ready' && <div className="map-state" role="status"><LocateFixed size={30} /><strong>{status === 'loading' ? 'Loading map…' : 'Map unavailable'}</strong><p>{status === 'loading' ? 'Loading streets and transit routes.' : 'Stops and arrivals are still available on the board.'}</p>{status === 'unavailable' && (key || customStyle) && <button type="button" className="map-retry" onClick={() => setAttempt(value => value + 1)}>Retry map</button>}</div>}
     <div className="map-attribution">{!customStyle && <><a href="https://protomaps.com" target="_blank" rel="noreferrer">Protomaps</a><span>· ©</span><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a><span>·</span><a href="/data-notices.html#map-credits" target="_blank" rel="noreferrer">Map credits</a><span>· </span></>}<span>CTA</span><span className="metra-map-notice">{metraDisclaimer}{routes && ` Routes updated ${routes.imported_at.slice(0, 10)}.`}{places.some(place => place.provider_id === 'metra') && ` Stations: ${mode === 'demo' ? 'sample data' : stationDataDate(catalogVersion)}.`}</span></div>

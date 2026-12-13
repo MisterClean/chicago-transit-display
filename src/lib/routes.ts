@@ -9,8 +9,9 @@ const routesSchema = z.object({
 
 export type RouteCollection = z.infer<typeof routesSchema>;
 
-export async function loadRoutes(): Promise<RouteCollection> {
-  const response = await fetch('/api/v1/routes');
+export async function loadRoutes(signal?: AbortSignal): Promise<RouteCollection> {
+  const timeout = AbortSignal.timeout(10_000);
+  const response = await fetch('/api/v1/routes', { cache: 'no-cache', signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
   if (!response.ok) throw Error('Route geometry unavailable');
   return routesSchema.parse(await response.json());
 }

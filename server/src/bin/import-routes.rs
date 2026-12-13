@@ -1,150 +1,126 @@
-//! Import real GTFS geometry. No timetable or active-service claims are made here.
+//! Build a dated cartographic overlay, independently of live timetable refresh.
+#[path = "../cartography.rs"]
+mod cartography;
+mod route_geometry;
+
 use near_and_next_server::{domain::route_name, transport};
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io::{Cursor, Read},
-    path::PathBuf,
+    error::Error,
+    fs,
+    io::{Cursor, Read, Write},
+    path::{Path, PathBuf},
 };
 
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
 type Row = BTreeMap<String, String>;
-// Douglas–Peucker, with a four-meter tolerance at Chicago's latitude.
-// This removes redundant shape vertices without turning routes into stop-to-stop chords.
-fn simplify(points: &[[f64; 2]]) -> Vec<[f64; 2]> {
-    if points.len() < 3 {
-        return points.to_vec();
-    }
-    let mut keep = vec![false; points.len()];
-    keep[0] = true;
-    keep[points.len() - 1] = true;
-    let mut stack = vec![(0, points.len() - 1)];
-    while let Some((start, end)) = stack.pop() {
-        let a = points[start];
-        let b = points[end];
-        let dx = (b[0] - a[0]) * 82700.0;
-        let dy = (b[1] - a[1]) * 111000.0;
-        let mut maximum = 16.0;
-        let mut split = None;
-        for (i, p) in points.iter().enumerate().take(end).skip(start + 1) {
-            let px = (p[0] - a[0]) * 82700.0;
-            let py = (p[1] - a[1]) * 111000.0;
-            let t = if dx == 0.0 && dy == 0.0 {
-                0.0
-            } else {
-                ((px * dx + py * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0)
-            };
-            let distance = (px - t * dx).powi(2) + (py - t * dy).powi(2);
-            if distance > maximum {
-                maximum = distance;
-                split = Some(i);
-            }
-        }
-        if let Some(i) = split {
-            keep[i] = true;
-            stack.push((start, i));
-            stack.push((i, end));
-        }
-    }
-    points
-        .iter()
-        .zip(keep)
-        .filter_map(|(p, keep)| keep.then_some(*p))
-        .collect()
+const SOURCES: [(&str, &str); 3] = [
+    (
+        "cta",
+        "https://www.transitchicago.com/downloads/sch_data/google_transit.zip",
+    ),
+    ("metra", "https://schedules.metrarail.com/gtfs/schedule.zip"),
+    ("pace", "https://www.pacebus.com/gtfsdownload"),
+];
+const LIMIT: u64 = 150_000_000;
+
+#[derive(Deserialize)]
+struct Trip {
+    route_id: String,
+    shape_id: String,
 }
-fn table(
+
+#[derive(Deserialize)]
+struct ShapePoint {
+    shape_id: String,
+    shape_pt_sequence: u32,
+    shape_pt_lon: f64,
+    shape_pt_lat: f64,
+}
+
+fn table<T: DeserializeOwned>(
     archive: &mut zip::ZipArchive<Cursor<Vec<u8>>>,
     name: &str,
-) -> Result<Vec<Row>, Box<dyn std::error::Error>> {
-    let mut file = archive.by_name(name)?;
-    const LIMIT: u64 = 150_000_000;
+) -> Result<Vec<T>> {
+    let file = archive.by_name(name)?;
     if file.size() > LIMIT {
-        return Err("GTFS table exceeds import size limit".into());
+        return Err(format!("{name} exceeds import size limit").into());
     }
-    let mut data = Vec::new();
-    file.by_ref().take(LIMIT + 1).read_to_end(&mut data)?;
-    if data.len() as u64 > LIMIT {
-        return Err("GTFS table exceeds import size limit".into());
-    }
-    Ok(csv::ReaderBuilder::new()
+    let mut reader = csv::ReaderBuilder::new()
         .trim(csv::Trim::All)
-        .from_reader(data.as_slice())
+        .from_reader(file.take(LIMIT + 1));
+    let rows = reader
         .deserialize()
-        .collect::<Result<_, _>>()?)
+        .collect::<std::result::Result<_, _>>()?;
+    if reader.into_inner().limit() == 0 {
+        return Err(format!("{name} exceeds import size limit").into());
+    }
+    Ok(rows)
 }
 
 fn features(
     routes: Vec<Row>,
-    trips: Vec<Row>,
-    shapes: Vec<Row>,
+    trips: Vec<Trip>,
+    shapes: Vec<ShapePoint>,
     agency: &str,
-) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
+) -> Result<Vec<Value>> {
     let mut route_shapes = BTreeMap::<String, BTreeSet<String>>::new();
     for trip in trips {
-        if let (Some(route), Some(shape)) = (trip.get("route_id"), trip.get("shape_id")) {
-            route_shapes
-                .entry(route.clone())
-                .or_default()
-                .insert(shape.clone());
+        if trip.route_id.is_empty() || trip.shape_id.is_empty() {
+            return Err("Trip without route or geometry".into());
         }
+        route_shapes
+            .entry(trip.route_id)
+            .or_default()
+            .insert(trip.shape_id);
     }
     let mut points = BTreeMap::<String, Vec<(u32, [f64; 2])>>::new();
     for row in shapes {
-        let lon: f64 = row
-            .get("shape_pt_lon")
-            .ok_or("Missing longitude")?
-            .parse()?;
-        let lat: f64 = row.get("shape_pt_lat").ok_or("Missing latitude")?.parse()?;
-        if !lon.is_finite()
-            || !lat.is_finite()
-            || !(-180.0..=180.0).contains(&lon)
-            || !(-90.0..=90.0).contains(&lat)
-        {
-            return Err("Invalid shape coordinates".into());
+        let (lon, lat) = (row.shape_pt_lon, row.shape_pt_lat);
+        // Covers the entire region, including Kenosha and the outer suburbs.
+        if !(-90.0..=-86.0).contains(&lon) || !(40.0..=43.5).contains(&lat) {
+            return Err(format!("Invalid Chicago-area coordinates in {}", row.shape_id).into());
         }
         points
-            .entry(row.get("shape_id").ok_or("Missing shape ID")?.clone())
+            .entry(row.shape_id)
             .or_default()
-            .push((
-                row.get("shape_pt_sequence")
-                    .ok_or("Missing shape sequence")?
-                    .parse()?,
-                [
-                    (lon * 100_000.0).round() / 100_000.0,
-                    (lat * 100_000.0).round() / 100_000.0,
-                ],
-            ));
+            .push((row.shape_pt_sequence, [lon, lat]));
     }
-    for shape in points.values_mut() {
+    for (id, shape) in &mut points {
         shape.sort_by_key(|p| p.0);
+        if shape.windows(2).any(|w| w[0].0 == w[1].0) {
+            return Err(format!("Duplicate sequence in shape {id}").into());
+        }
     }
     let mut result = Vec::new();
+    let mut seen = BTreeSet::new();
     for route in routes {
         let id = route.get("route_id").ok_or("Missing route ID")?;
-        let Some(ids) = route_shapes.get(id) else {
+        if !seen.insert(id.clone()) {
+            return Err(format!("Duplicate route {agency}:{id}").into());
+        }
+        let Some(ids) = route_shapes.remove(id) else {
             continue;
         };
-        let mut lines = Vec::<Vec<[f64; 2]>>::new();
+        let mut paths = Vec::new();
         for shape_id in ids {
             let shape = points
-                .get(shape_id)
-                .ok_or("Trip refers to missing geometry")?;
-            let mut line: Vec<_> = shape.iter().map(|p| p.1).collect();
-            line.dedup();
-            let line = simplify(&line);
-            if line.len() >= 2 && !lines.contains(&line) {
-                lines.push(line);
-            }
+                .get(&shape_id)
+                .ok_or_else(|| format!("{agency}:{id} refers to missing shape {shape_id}"))?;
+            paths.push(shape.iter().map(|p| p.1).collect());
         }
-        if lines.is_empty() {
-            continue;
-        }
-        let kind = if agency == "metra" {
-            "metra"
-        } else if route.get("route_type").is_some_and(|v| v == "3") {
-            "bus"
-        } else {
-            "rail"
+        let kind = match (agency, route.get("route_type").map(String::as_str)) {
+            ("metra", Some("2")) => "metra",
+            ("pace", Some("3")) => "pace",
+            ("cta", Some("3")) => "bus",
+            ("cta", Some("1")) => "rail",
+            _ => return Err(format!("Unknown type for {agency}:{id}").into()),
         };
+        let lines = route_geometry::process(&paths, matches!(kind, "bus" | "pace"))
+            .map_err(|e| format!("{agency}:{id} {e}"))?;
         let short = route
             .get("route_short_name")
             .filter(|s| !s.is_empty())
@@ -159,57 +135,159 @@ fn features(
             .filter(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_hexdigit()))
             .map(|s| format!("#{s}"))
             .unwrap_or_else(|| "#477b9b".into());
-        result.push(json!({"type":"Feature", "properties":{"id":format!("{agency}:{id}"), "route":route_label, "name":route.get("route_long_name").unwrap_or(short), "kind":kind, "color":color}, "geometry":{"type":"MultiLineString", "coordinates":lines}}));
+        result.push(json!({
+            "type":"Feature",
+            "properties":{"id":format!("{agency}:{id}"), "route":route_label, "name":route.get("route_long_name").unwrap_or(short), "kind":kind, "color":color},
+            "geometry":{"type":"MultiLineString", "coordinates":lines}
+        }));
+    }
+    if let Some(id) = route_shapes.keys().next() {
+        return Err(format!("Trip refers to undefined route {agency}:{id}").into());
     }
     Ok(result)
 }
 
+fn validate(features: &[Value]) -> Result<()> {
+    for (kind, min) in [("rail", 8), ("bus", 100), ("metra", 10), ("pace", 100)] {
+        let count = features
+            .iter()
+            .filter(|f| f["properties"]["kind"] == kind)
+            .count();
+        if count < min {
+            return Err(format!("Incomplete {kind} coverage ({count} routes)").into());
+        }
+        println!("{kind}  {count} routes");
+    }
+    Ok(())
+}
+
+// Compare rendered features, ignoring GTFS edition churn, re-zips and timetables.
+fn changes(previous: &[Value], next: &[Value]) -> bool {
+    fn by_id(features: &[Value]) -> BTreeMap<&str, &Value> {
+        features
+            .iter()
+            .map(|f| (f["properties"]["id"].as_str().unwrap_or_default(), f))
+            .collect()
+    }
+    let (before, after) = (by_id(previous), by_id(next));
+    for (id, feature) in &after {
+        match before.get(id) {
+            None => println!("+ {id}"),
+            Some(old) if old != feature => println!("~ {id}"),
+            _ => {}
+        }
+    }
+    for id in before.keys().filter(|id| !after.contains_key(*id)) {
+        println!("- {id}");
+    }
+    before != after
+}
+
+fn publish(path: &Path, result: &Value) -> Result<()> {
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(dir)?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer(&mut temp, result)?;
+    temp.flush()?;
+    temp.persist(path)?;
+    Ok(())
+}
+
+async fn download(client: &reqwest::Client, agency: &str, url: &str) -> Result<Vec<u8>> {
+    for attempt in 1..=3 {
+        match transport::bytes(client, url.parse()?, LIMIT as usize).await {
+            Ok(bytes) => return Ok(bytes),
+            Err(error) => {
+                let delay = error.retry_after_s.unwrap_or(5 * attempt);
+                if attempt == 3 || delay > 30 {
+                    return Err(format!("{agency} {}", error.message).into());
+                }
+                eprintln!("{agency} download failed, retrying in {delay}s");
+                tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+            }
+        }
+    }
+    unreachable!("last attempt always returns")
+}
+
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let output = args
-        .first()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| "public/data/transit-routes.geojson".into());
-    let sources = [
-        (
-            "cta",
-            "https://www.transitchicago.com/downloads/sch_data/google_transit.zip",
-        ),
-        ("metra", "https://schedules.metrarail.com/gtfs/schedule.zip"),
-    ];
-    // Static archives are much larger than realtime responses (CTA is about 100 MB).
-    // Keep the realtime client's short deadline unchanged.
-    let client = near_and_next_server::transport::https()
+async fn main() -> Result<()> {
+    let mut args = std::env::args_os().skip(1).peekable();
+    let check = args.next_if(|s| s == "--check").is_some();
+    let output = args.next().map(PathBuf::from).unwrap_or_else(|| {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../.cache/routes/transit-routes.geojson")
+    });
+    let client = transport::https()
+        // The suburban bus feed redirects to a different dated file each month.
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() <= 3
+                && attempt.url().host_str() == Some("www.pacebus.com")
+                && transport::allowed_url(attempt.url())
+                && attempt
+                    .previous()
+                    .iter()
+                    .all(|url| url.host_str() == Some("www.pacebus.com"))
+            {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
         .connect_timeout(std::time::Duration::from_secs(15))
-        .timeout(std::time::Duration::from_secs(90))
+        .timeout(std::time::Duration::from_secs(150))
         .user_agent("ChicagoTransitDisplay/0.1 (GTFS geometry importer)")
         .build()?;
     let mut all = Vec::new();
-    for (i, (agency, url)) in sources.iter().enumerate() {
-        let bytes = if let Some(path) = args.get(i + 1) {
-            std::fs::read(path)?
+    let mut sources = Vec::new();
+    for (agency, url) in SOURCES {
+        let bytes = if let Some(path) = args.next() {
+            fs::read(path)?
         } else {
-            transport::bytes(&client, url.parse()?, 150_000_000)
-                .await
-                .map_err(|e| e.message)?
+            download(&client, agency, url).await?
         };
         let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
-        let (routes, trips, shapes) = (
-            table(&mut archive, "routes.txt")?,
-            table(&mut archive, "trips.txt")?,
-            table(&mut archive, "shapes.txt")?,
-        );
+        let shapes = table::<ShapePoint>(&mut archive, "shapes.txt")?;
+        let trips = table::<Trip>(&mut archive, "trips.txt")?;
+        let routes = table::<Row>(&mut archive, "routes.txt")?;
+        let hash = format!("{:x}", Sha256::digest(archive.into_inner().into_inner()));
+        sources.push(json!({"agency":agency,"url":url,"sha256":hash}));
         all.extend(features(routes, trips, shapes, agency)?);
     }
-    if all.len() < 100 {
-        return Err("Incomplete route import".into());
+    if args.next().is_some() {
+        return Err("Usage: import-routes [--check] [output [cta.zip metra.zip pace.zip]]".into());
     }
-    let result = json!({"type":"FeatureCollection", "imported_at":chrono::Utc::now().to_rfc3339(), "sources":sources.iter().map(|(agency,url)| json!({"agency":agency,"url":url})).collect::<Vec<_>>(), "note":"Static route geometry; includes service variants. Not a live service or detour map. Not sponsored or operated by Metra. Data snapshot updated on imported_at.", "features":all});
-    std::fs::create_dir_all(output.parent().ok_or("Invalid output path")?)?;
-    let temp = output.with_extension("tmp");
-    std::fs::write(&temp, serde_json::to_vec(&result)?)?;
-    std::fs::rename(temp, &output)?;
+    validate(&all)?;
+    all.sort_by(|a, b| {
+        a["properties"]["id"]
+            .as_str()
+            .cmp(&b["properties"]["id"].as_str())
+    });
+    if output.try_exists()? {
+        let previous: Value = serde_json::from_slice(&fs::read(&output)?)?;
+        if !changes(
+            previous["features"]
+                .as_array()
+                .ok_or("Invalid route snapshot")?,
+            &all,
+        ) {
+            println!("Route overlay unchanged");
+            return Ok(());
+        }
+    }
+    if check {
+        return Err("Route snapshot needs a refresh".into());
+    }
+    let result = json!({
+        "type":"FeatureCollection",
+        "imported_at":chrono::Utc::now().with_timezone(&chrono_tz::America::Chicago).to_rfc3339(),
+        "sources":sources,
+        "note":"Smoothed route centerlines include service variants. Service and detours may differ. Not sponsored or operated by Metra. Data snapshot updated on imported_at.",
+        "features":all
+    });
+    publish(&output, &result)?;
     println!("Imported {} routes to {}", all.len(), output.display());
     Ok(())
 }
@@ -217,57 +295,71 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn row(pairs: &[(&str, &str)]) -> Row {
-        pairs
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
+
+    fn route(id: &str, kind: &str) -> Row {
+        [("route_id", id), ("route_type", kind)]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
             .collect()
     }
+    fn trip(id: &str) -> Trip {
+        Trip {
+            route_id: id.into(),
+            shape_id: "out".into(),
+        }
+    }
+    fn point(seq: u32, lon: f64) -> ShapePoint {
+        ShapePoint {
+            shape_id: "out".into(),
+            shape_pt_sequence: seq,
+            shape_pt_lon: lon,
+            shape_pt_lat: 41.88,
+        }
+    }
     #[test]
-    fn joins_all_variants_and_sorts_points_without_connecting_different_shapes() {
-        let routes = vec![row(&[("route_id", "Brn"), ("route_type", "1")])];
-        let trips = vec![
-            row(&[("route_id", "Brn"), ("shape_id", "out")]),
-            row(&[("route_id", "Brn"), ("shape_id", "in")]),
-        ];
-        let shapes = vec![
-            row(&[
-                ("shape_id", "out"),
-                ("shape_pt_sequence", "2"),
-                ("shape_pt_lon", "-87.62"),
-                ("shape_pt_lat", "41.89"),
-            ]),
-            row(&[
-                ("shape_id", "out"),
-                ("shape_pt_sequence", "1"),
-                ("shape_pt_lon", "-87.63"),
-                ("shape_pt_lat", "41.88"),
-            ]),
-            row(&[
-                ("shape_id", "in"),
-                ("shape_pt_sequence", "1"),
-                ("shape_pt_lon", "-87.64"),
-                ("shape_pt_lat", "41.87"),
-            ]),
-            row(&[
-                ("shape_id", "in"),
-                ("shape_pt_sequence", "2"),
-                ("shape_pt_lon", "-87.65"),
-                ("shape_pt_lat", "41.86"),
-            ]),
-        ];
-        let result = features(routes, trips, shapes, "cta").unwrap();
-        assert_eq!(result[0]["properties"]["route"], "Brown");
-        assert_eq!(
-            result[0]["geometry"]["coordinates"]
-                .as_array()
-                .unwrap()
-                .len(),
-            2
-        );
-        assert_eq!(
-            result[0]["geometry"]["coordinates"][1][0],
-            json!([-87.63, 41.88])
-        );
+    fn sorts_points_and_labels_rail_and_suburban_routes_separately() {
+        for (agency, id, mode, kind, label) in [
+            ("cta", "Brn", "1", "rail", "Brown"),
+            ("pace", "208", "3", "pace", "208"),
+        ] {
+            let result = features(
+                vec![route(id, mode)],
+                vec![trip(id)],
+                vec![point(20, -87.62), point(10, -87.63)],
+                agency,
+            )
+            .unwrap();
+            assert_eq!(result[0]["properties"]["kind"], kind);
+            assert_eq!(result[0]["properties"]["route"], label);
+            assert_eq!(
+                result[0]["geometry"]["coordinates"][0][0],
+                json!([-87.63, 41.88])
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_missing_malformed_and_partial_feeds() {
+        for shape in [
+            vec![],
+            vec![point(1, -87.6)],
+            vec![point(1, -87.6), point(1, -87.61)],
+            vec![point(1, -87.6), point(2, 0.)],
+        ] {
+            assert!(features(vec![route("4", "3")], vec![trip("4")], shape, "cta").is_err());
+        }
+        assert!(validate(&[]).is_err());
+    }
+
+    #[test]
+    fn detects_changed_and_removed_routes_independently_of_feed_order() {
+        let a = json!({"properties":{"id":"cta:1"},"geometry":[1]});
+        let b = json!({"properties":{"id":"pace:1"},"geometry":[2]});
+        let mut next = vec![b.clone(), a.clone()];
+        let before = [a, b];
+        assert!(!changes(&before, &next));
+        next[0]["geometry"] = json!([3]);
+        assert!(changes(&before, &next));
+        assert!(changes(&before, &before[..1]));
     }
 }

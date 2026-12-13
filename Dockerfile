@@ -16,9 +16,15 @@ WORKDIR /work/server
 COPY server/Cargo.toml server/Cargo.lock ./
 COPY server/src src
 COPY server/build.rs ./
-COPY public/data/transit-routes.geojson /work/public/data/transit-routes.geojson
 COPY server/data/catalog.json data/catalog.json
-RUN cargo build --jobs 1 --locked --release --bin near-and-next-server && strip target/release/near-and-next-server
+RUN cargo build --jobs 1 --locked --release --bin import-routes
+# Reuse compiled dependencies but refresh the agency feeds on each Railway build.
+ARG RAILWAY_DEPLOYMENT_ID
+RUN echo "Generating map for ${RAILWAY_DEPLOYMENT_ID:-local}" \
+    && target/release/import-routes \
+    && REQUIRE_ROUTE_GEOMETRY=1 cargo test --jobs 1 --locked --release --lib tiles::tests \
+    && REQUIRE_ROUTE_GEOMETRY=1 cargo build --jobs 1 --locked --release --bin near-and-next-server \
+    && strip target/release/near-and-next-server
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates util-linux && rm -rf /var/lib/apt/lists/* \

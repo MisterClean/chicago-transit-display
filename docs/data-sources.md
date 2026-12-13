@@ -31,7 +31,9 @@ The licenses were retrieved from the [DM Sans](https://github.com/google/fonts/b
 
 ## Route paths and provider labels
 
-The checked-in route snapshot was imported on September 14, 2026 from [CTA GTFS](https://www.transitchicago.com/downloads/sch_data/google_transit.zip) and [Metra GTFS](https://schedules.metrarail.com/gtfs/schedule.zip). The import timestamp and source URLs are embedded in the GeoJSON. Only route geometry is included; service calendars and active detours are not inferred. All distinct supplied shapes are retained after a four-meter simplification. The snapshot is refreshed with the `import-routes` Rust binary and served locally, with no upstream fetch on board refresh.
+The [route overlay](route-geometry.md) uses [CTA GTFS](https://www.transitchicago.com/downloads/sch_data/google_transit.zip), [Metra GTFS](https://schedules.metrarail.com/gtfs/schedule.zip) and [Pace GTFS](https://www.pacebus.com/gtfsdownload). The build generates a temporary GeoJSON with the import time, URLs and archive hashes. The release image includes only the compiled overlay tiles and their index and metadata. Map centerlines combine trip variants and smooth street and track geometry. The suburban bus overlay does not add scheduled departures, stop pins or vehicle tracking.
+
+[Pace’s data page and terms](https://www.pacebus.com/route-timetable-data-services) describe noncommercial use and restrict the name and logo. The map uses a generic “Suburban bus” label. Review the intended use and permissions before public or commercial distribution.
 
 CTA, Metra and Divvy are identified by plain text in cards, map labels and stop details. Operator logo images have been removed from the app and offline cache manifest. Provider names remain their owners' trademarks; these descriptive labels do not imply endorsement. See the [CTA branding guide](https://www.transitchicago.com/developers/branding/) and [repository review](cta-compliance-review.md).
 

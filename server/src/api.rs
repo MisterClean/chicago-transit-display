@@ -41,13 +41,20 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         .route("/v1/capabilities", get(capabilities))
         .route("/v1/catalog", get(catalog))
         .route("/v1/nearby", post(crate::nearby::search))
-        .route("/v1/routes", get(crate::tiles::manifest))
-        .route("/v1/tiles/{version}/{z}/{x}/{y}", get(crate::tiles::tile))
         .route("/v1/board/updates", post(crate::delivery::poll))
         .route("/v1/board/stream", get(crate::delivery::stream))
         .route("/v1/board/query", post(board))
         .route("/v1/geocode", post(geocode))
         .fallback(not_found);
+    #[cfg(has_route_tiles)]
+    let api = api
+        .route("/v1/routes", get(crate::tiles::manifest))
+        .route("/v1/tiles/{version}/{z}/{x}/{y}", get(crate::tiles::tile));
+    #[cfg(not(has_route_tiles))]
+    let api = api.route(
+        "/v1/routes",
+        get(|| async { StatusCode::SERVICE_UNAVAILABLE }),
+    );
     let mut router = Router::new()
         .nest("/api", api)
         .nest(

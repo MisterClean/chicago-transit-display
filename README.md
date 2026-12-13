@@ -10,7 +10,7 @@ A self-hosted departure board for CTA buses, ‘L’ trains, and Metra. Pin the 
 
 ## Quick start
 
-**Docker runs the full site without API keys.** On first start, the server downloads public CTA and Metra timetables. [Live CTA predictions and the map](#live-data-and-maps) are optional.
+**Docker runs the full site without API keys.** The image build downloads CTA, Metra and suburban bus routes. On first start, the server downloads public CTA and Metra timetables. [Live CTA predictions and the map](#live-data-and-maps) are optional.
 
 ```sh
 git clone https://github.com/MisterClean/chicago-transit-display.git
@@ -101,14 +101,14 @@ A fixed-stop subscription sends stop IDs and filters without the pin. Nearby sto
 
 One [Rust/Axum service](server/src/api.rs) hosts the [React app](src/App.tsx) and its API. Each browser saves its own settings without an account. All displays share the same provider feeds.
 
-1. The editor [searches the catalog](server/src/nearby.rs) by distance. The board loads only pinned places. MapLibre requests visible route tiles that [the Rust build](server/build.rs) generates from checked-in route shapes.
+1. The editor [searches the catalog](server/src/nearby.rs) by distance. The board loads only pinned places. MapLibre requests visible route tiles that [the Rust build](server/build.rs) generates from smoothed GTFS shapes during the Docker build.
 2. The [board service](server/src/service.rs) applies each pin’s filters to [SQLite timetables](server/src/schedule.rs) or [CTA predictions](server/src/gtfs_realtime.rs). One feed can fail while the other cards keep updating.
 3. A visible Live tab [subscribes](src/lib/useBoard.ts) over one same-origin WebSocket. It receives a compressed snapshot, then only changed sections. Hidden tabs disconnect and start fresh on return. If streaming fails, the browser [switches to incremental HTTP updates](docs/board-delivery.md).
 4. The browser counts down from the server’s clock and removes expired readings even during a disconnect. The production [service worker](scripts/build-sw.mjs) can reopen the interface offline. Live responses and map tiles stay out of that cache.
 
 ### How often does the data change?
 
-The server checks **CTA and Metra timetables** daily. When a GTFS archive changes, a [separate importer](server/src/schedule/refresh.rs) builds a new SQLite database. The server validates it before switching over. Failed imports retry after 15 minutes. The last good edition remains usable through its coverage dates. Maintainers refresh [stop locations](server/README.md#catalog-refresh) and [route shapes](server/src/bin/import-routes.rs) separately.
+The server checks **CTA and Metra timetables** daily. When a GTFS archive changes, a [separate importer](server/src/schedule/refresh.rs) builds a new SQLite database. The server validates it before switching over. Failed imports retry after 15 minutes. The last good edition remains usable through its coverage dates. Maintainers refresh [stop locations](server/README.md#catalog-refresh) separately. A [twice-weekly geometry check](docs/route-geometry.md) flags changes to CTA, Metra and suburban bus paths. A fresh image build updates the overlay. The suburban bus layer provides map context only.
 
 With **CTA realtime** enabled, CTA pins activate Trip Updates. Showing the map also requests Vehicle Positions. Each collector pauses after five idle minutes. Both share a rolling 24-hour budget that survives restarts. The default 2,880 attempts allow a 30-second interval for predictions alone or 60 seconds per feed with both active.
 
