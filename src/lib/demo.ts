@@ -30,7 +30,7 @@ export const defaultConfig: BoardConfig = visibleConfig({
     { id: 'nearby-electric', provider_id: 'divvy', type: 'electric', radius_m: 800, limit: 3 },
     { id: 'nearby-scooters', provider_id: 'divvy', type: 'scooter', radius_m: 800, limit: 3 },
   ],
-  preferences: { distance_unit: 'imperial', view: 'board', theme: 'dark', time_format: '12h', show_map: sharedMobility, show_alerts: true, text_scale: 1, orientation: 'auto' },
+  preferences: { distance_unit: 'imperial', view: 'board', theme: 'light', time_format: '12h', show_map: true, show_alerts: true, text_scale: 1, orientation: 'auto' },
 });
 const providers: Provider[] = [
   { id: 'cta_bus', name: 'CTA Bus', connection_state: 'enabled', message: 'Illustrative demo data', attribution: 'Chicago Transit Authority', terms_url: 'https://www.transitchicago.com/developers/terms/' },

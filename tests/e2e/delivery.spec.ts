@@ -1,8 +1,10 @@
 import { expect, test, type WebSocketRoute } from '@playwright/test';
+import { savedBoard } from './saved-board';
 import { gzipSync } from 'node:zlib';
 import { createDemoBoard, defaultConfig } from '../../src/lib/demo';
 
 test('a live screen applies compressed changes and recovers a missing frame over HTTP', async ({ page }) => {
+  await savedBoard(page, 'live');
   const { cards, providers, catalog_version, attributions, next_poll_after_s, server_time } = createDemoBoard(defaultConfig);
   const identity = cards.map(({ id, kind, title, subtitle, provider_id, place }) => ({ id, kind, title, subtitle, provider_id, place }));
   const availability = (classic: number) => ({ classic, electric: 4, scooters: 1, docks: 19, rental_state: 'available' });

@@ -1,11 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
+import { savedBoard } from './saved-board';
 import { defaultConfig } from '../../src/lib/demo';
 
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
-    if (!localStorage.getItem('near-next:mode')) localStorage.setItem('near-next:mode', 'demo');
-  });
+  await savedBoard(page);
   await page.route('https://api.protomaps.com/**', route => route.abort());
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => undefined }, configurable: true });
@@ -23,7 +22,7 @@ test('keyboard setup and saved display preferences survive reload', async ({ pag
   await page.getByLabel('Display label').fill('Test lobby');
   await expect(page.getByRole('button', { name: 'Imperial' })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Metric', exact: true }).click();
-  await page.getByRole('button', { name: 'Light', exact: true }).click();
+  await page.getByRole('button', { name: 'Dark', exact: true }).click();
   await page.getByRole('button', { name: '24 hour', exact: true }).click();
   await page.getByRole('switch', { name: 'Show neighborhood map' }).click();
   await page.keyboard.press('Escape');
@@ -32,7 +31,7 @@ test('keyboard setup and saved display preferences survive reload', async ({ pag
   await page.reload();
   await expect(page.locator('.intro-copy h1')).toContainText('Test lobby');
   await expect(page.locator('.ride-distance').first()).toHaveText(/^\d+ m$/);
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect(page.getByRole('complementary', { name: 'Map of selected stops and vehicles' })).toHaveCount(0);
   await expect(page.locator('.board-clock time')).not.toContainText(/AM|PM/);
 });

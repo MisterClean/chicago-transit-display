@@ -1,10 +1,9 @@
 import { defaultConfig } from '../../src/lib/demo';
 import { expect, test } from '@playwright/test';
+import { savedBoard } from './saved-board';
 
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
-    if (!localStorage.getItem('near-next:mode')) localStorage.setItem('near-next:mode', 'demo');
-  });
+  await savedBoard(page);
 });
 
 for (const viewport of [{ width: 852, height: 903 }, { width: 390, height: 844 }]) {

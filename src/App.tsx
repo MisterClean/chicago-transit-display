@@ -1,11 +1,12 @@
 import { sharedMobility } from './lib/features';
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ArrowRight, Check, RefreshCw, TriangleAlert, WifiOff } from 'lucide-react';
 import DepartureBoard from './components/DepartureBoard';
 import { chicagoDataDisclaimer, metraDisclaimer, stationDataDate } from './lib/data-notices';
 import { nearbyRides } from './lib/divvy';
 import Divvy from './components/Divvy';
 import MobilityMap from './components/MobilityMap';
+import Onboarding from './components/Onboarding';
 import SetupPanel from './components/SetupPanel';
 import { useBoard } from './lib/useBoard';
 import StationHeader from './components/StationHeader';
@@ -25,6 +26,18 @@ function useViewport() {
 
 export default function App() {
   const data = useBoard();
+  const { needsLocation, config: { label, preferences: { theme } } } = data;
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#f4f6f7' : '#101215');
+    document.title = needsLocation ? 'Set up your Chicago transit display' : `${label || 'Chicago'} · Transit display`;
+  }, [needsLocation, label, theme]);
+
+  if (needsLocation) return <Onboarding {...data} />;
+  return <Display data={data} />;
+}
+
+function Display({ data }: { data: ReturnType<typeof useBoard> }) {
   const { config, setConfig, board, catalog, providers, loading, error, online, refresh, mode, setMode } = data;
   const [wallNow, setWallNow] = useState(Date.now);
   const anchor = useMemo(() => ({ server: board ? Date.parse(board.server_time) : Date.now(), wall: Date.now(), tick: performance.now() }), [board?.server_time]);
@@ -59,10 +72,6 @@ export default function App() {
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
   }, []);
   useEffect(() => { if (!notice) return; const timer = window.setTimeout(() => setNotice(''), 6000); return () => window.clearTimeout(timer); }, [notice]);
-  useEffect(() => {
-    document.documentElement.dataset.theme = config.preferences.theme;
-    document.title = `${config.label || 'Chicago'} · Transit display`;
-  }, [config.label, config.preferences.theme]);
   useEffect(() => {
     if (!kiosk) return;
     let active = true;

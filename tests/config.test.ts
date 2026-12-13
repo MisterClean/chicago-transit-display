@@ -1,11 +1,24 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { configFromHash, displayLink, importConfig, resetConfig, serializeConfig } from '../src/lib/config';
+import { configFromHash, displayLink, importConfig, loadConfig, resetConfig, serializeConfig, STORAGE_KEY } from '../src/lib/config';
 import { config } from './fixtures';
 
 describe('portable board configuration', () => {
   beforeEach(() => {
     localStorage.clear();
     history.replaceState(null, '', '/');
+  });
+
+  it('requires a location for missing or corrupt storage, including a mode-only visit', () => {
+    localStorage.setItem('near-next:mode', 'demo');
+    expect(loadConfig().config).toBeNull();
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...config(), origin: null }));
+    expect(loadConfig().config).toBeNull();
+  });
+
+  it('keeps the local board and its theme when a shared link is malformed', () => {
+    localStorage.setItem(STORAGE_KEY, serializeConfig(config()));
+    history.replaceState(null, '', '/display#v1=malformed');
+    expect(loadConfig().config).toEqual(config());
   });
 
   it('round-trips selections, location and preferences through an export', () => {
