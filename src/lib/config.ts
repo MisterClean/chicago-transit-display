@@ -40,13 +40,20 @@ export function configFromHash(hash: string): BoardConfig | null {
     return importConfig(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(binary, c => c.charCodeAt(0))));
   } catch { throw new Error('Invalid display link settings. Import a saved settings file to recover.'); }
 }
-export function loadConfig(): { config: BoardConfig; warning?: string } {
+export function loadConfig(): { config: BoardConfig | null; warning?: string } {
+  let warning: string | undefined;
   try {
-    const fromHash = configFromHash(window.location.hash);
+    const hash = window.location.hash;
+    const fromHash = hash === '#mobility-board' ? null : configFromHash(hash);
     if (fromHash) return { config: fromHash };
+  } catch {
+    // A broken link should never replace a valid board on this device.
+    warning = 'Couldn’t open this display link.';
+  }
+  try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    return { config: saved ? importConfig(saved) : resetConfig() };
-  } catch (error) {
-    return { config: resetConfig(), warning: error instanceof Error ? error.message : 'Browser storage is unavailable. Export settings to keep a copy.' };
+    return { config: saved ? importConfig(saved) : null, warning };
+  } catch {
+    return { config: null, warning: 'Couldn’t load saved settings in this browser.' };
   }
 }

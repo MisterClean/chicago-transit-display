@@ -120,6 +120,29 @@ it('keeps last good routes after failed revalidation, then updates tile URLs wit
   expect(fetchMock).toHaveBeenCalledWith('/api/v1/routes', expect.objectContaining({ cache: 'no-cache', signal: expect.any(AbortSignal) }));
 });
 
+it('keeps the keyless pin picker open with labeled routes through failed and changed tile refreshes', async () => {
+  vi.stubEnv('VITE_MAP_STYLE_URL', '');
+  vi.stubEnv('VITE_PROTOMAPS_API_KEY', '');
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(respond(manifest()))
+    .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(respond(manifest('b', 16))));
+  await act(async () => root.render(<MobilityMap origin={origin} places={[]} interactive centerPin onOriginChange={vi.fn()} />));
+  await act(async () => { await vi.dynamicImportSettled(); });
+  const map = maps[0];
+  await act(async () => map.events.get('load')?.());
+  expect(map.events.has('moveend')).toBe(true);
+  for (const kind of ['bus', 'rail', 'metra', 'pace']) {
+    expect(map.layers.get(`transit-${kind}-label`)).toMatchObject({ type: 'symbol', source: 'transit-routes', 'source-layer': 'routes' });
+  }
+  await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });
+  expect(map.remove).not.toHaveBeenCalled();
+  expect(map.removeSource).not.toHaveBeenCalled();
+  await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });
+  expect(map.removeLayer).toHaveBeenCalledWith('transit-pace-label');
+  expect(map.layers.has('transit-pace-label')).toBe(true);
+  expect(map.addSource).toHaveBeenLastCalledWith('transit-routes', expect.objectContaining({ maxzoom: 16 }));
+  expect(maps).toHaveLength(1);
+});
+
 it('revalidates on returning to a visible kiosk after a hidden interval', async () => {
   const fetchMock = vi.fn(async () => respond(manifest()));
   vi.stubGlobal('fetch', fetchMock);

@@ -1,11 +1,13 @@
 import { expect, test } from '@playwright/test';
 import { createDemoBoard, defaultConfig, demoCatalog } from '../../src/lib/demo';
+import { savedBoard } from './saved-board';
 
 test.beforeEach(async ({ page }) => {
+  await savedBoard(page, 'live');
   await page.route('https://api.protomaps.com/**', route => route.abort());
 });
 
-test('a new display uses backend availability and keeps unconnected transit providers explicit', async ({ page }) => {
+test('a live display uses backend availability and keeps unconnected transit providers explicit', async ({ page }) => {
   const snapshot = createDemoBoard(defaultConfig);
   snapshot.attributions = ['Divvy availability data provided by Lyft / Divvy'];
   snapshot.providers = snapshot.providers.map(provider => ({
@@ -42,7 +44,7 @@ test('a new display uses backend availability and keeps unconnected transit prov
   await expect(page.locator('.availability-counts strong')).toHaveText(['2', '4', '—', '19']);
 });
 
-test('first launch without a backend shows the connection failure and no sample data', async ({ page }) => {
+test('a saved live display without a backend shows the connection failure and no sample data', async ({ page }) => {
   await page.route('**/api/v1/**', route => route.fulfill({ status: 503, body: '{}' }));
   await page.goto('/');
   await expect(page.getByLabel('Data mode')).toHaveValue('live');

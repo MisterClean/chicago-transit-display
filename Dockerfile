@@ -8,7 +8,7 @@ COPY public public
 COPY scripts scripts
 ARG VITE_PROTOMAPS_API_KEY
 ARG VITE_MAP_STYLE_URL
-ARG VITE_DIVVY_ENABLED=false
+ARG VITE_DIVVY_ENABLED=true
 RUN npm run build
 
 FROM rust:1.94-bookworm AS rust

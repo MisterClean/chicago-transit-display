@@ -8,6 +8,7 @@ import type { Ride } from '../lib/divvy';
 import { cardState, departureGroups, freshnessState, routeColor } from '../lib/presentation';
 import { distanceMeters, formatDistance, formatEvent } from '../lib/format';
 import { compass, compassHeading } from '../lib/geo';
+import { validOrigin } from '../lib/location';
 import { placeMapMarkers } from '../lib/map-layout';
 import { loadRoutes, type RouteCollection } from '../lib/routes';
 import OperatorLabel from './OperatorLabel';
@@ -18,7 +19,7 @@ import './MobilityMap.css';
 
 type Props = {
   origin: Origin; places: Place[]; rides?: Map<string, Ride>; unit?: DistanceUnit; cards?: BoardCard[];
-  interactive?: boolean; onOriginChange?: (origin: Origin) => void; theme?: 'dark' | 'light';
+  interactive?: boolean; centerPin?: boolean; onOriginChange?: (origin: Origin) => void; theme?: 'dark' | 'light';
   now?: number; online?: boolean; mode?: 'demo' | 'live'; timeFormat?: '12h' | '24h';
   catalogVersion?: string;
   positions?: PositionSnapshot; focusKey?: number; selections?: Selection[];
@@ -26,6 +27,7 @@ type Props = {
 const layerNames = { bus: 'CTA bus', rail: 'CTA rail', metra: 'Metra', pace: 'Suburban bus' } as const;
 const routeKinds = Object.keys(layerNames) as (keyof typeof layerNames)[];
 const routesRefreshMs = 5 * 60_000;
+const localMapOpacity = { bus: .18, rail: .72, metra: .72, pace: .4 };
 const contextOpacity = { bus: .13, rail: .45, metra: .38, pace: .32 };
 
 function MapCardInfo({ card, now, online, timeFormat }: { card: BoardCard; now: number; online: boolean; timeFormat: '12h' | '24h' }) {
@@ -40,7 +42,7 @@ function MapCardInfo({ card, now, online, timeFormat }: { card: BoardCard; now: 
   </span>) : <span className="map-data-status">{card.schedule ? 'No scheduled departures in the next 3 hours' : 'No predictions available'}</span>}{state === 'stale' && <span className="map-data-status">{card.schedule ? online ? 'Schedule view needs refresh' : 'Offline · saved schedule' : online ? 'Stale predictions' : 'Offline · last known predictions'}</span>}</>;
 }
 
-export default function MobilityMap({ origin, places, rides, positions, unit, cards = [], interactive = false, onOriginChange, theme = 'dark', now = Date.now(), online = true, mode = 'live', timeFormat = '12h', catalogVersion = '', focusKey = 0, selections }: Props) {
+export default function MobilityMap({ origin, places, rides, positions, unit, cards = [], interactive = false, centerPin = false, onOriginChange, theme = 'light', now = Date.now(), online = true, mode = 'live', timeFormat = '12h', catalogVersion = '', focusKey = 0, selections }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<LibreMap | null>(null);
   const onChange = useRef(onOriginChange); onChange.current = onOriginChange;
@@ -61,6 +63,9 @@ export default function MobilityMap({ origin, places, rides, positions, unit, ca
   const key = import.meta.env.VITE_PROTOMAPS_API_KEY as string | undefined;
   const customStyle = import.meta.env.VITE_MAP_STYLE_URL as string | undefined;
   const editing = Boolean(onOriginChange);
+  const localMap = !key && !customStyle;
+  const [outside, setOutside] = useState(false);
+  const waitingForRoutes = localMap && !routes;
   const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const mergedCards = useMemo(() => {
     const grouped = new Map<string, BoardCard>();
@@ -108,7 +113,7 @@ export default function MobilityMap({ origin, places, rides, positions, unit, ca
   useEffect(() => { if (selected) detailClose.current?.focus(); }, [selected]);
 
   useEffect(() => {
-    if (editing || (!key && !customStyle)) return;
+    if (editing && !localMap) return;
     let active = true;
     let pending = false;
     let lastRequest = 0;
@@ -135,20 +140,28 @@ export default function MobilityMap({ origin, places, rides, positions, unit, ca
     const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, routesRefreshMs);
     document.addEventListener('visibilitychange', visible);
     return () => { active = false; controller.abort(); clearInterval(timer); document.removeEventListener('visibilitychange', visible); };
-  }, [attempt, editing, key, customStyle]);
+  }, [attempt, editing, localMap]);
 
   useEffect(() => {
     let disposed = false;
     let resize: ResizeObserver | undefined;
     let frame = 0;
-    if (!key && !customStyle) { setStatus('unavailable'); return; }
+    if (waitingForRoutes) { setStatus(routesError ? 'unavailable' : 'loading'); return; }
     setStatus('loading');
     const watchdog = setTimeout(() => { if (!disposed) setStatus(current => current === 'ready' ? current : 'unavailable'); }, 15000);
     void Promise.all([import('maplibre-gl'), import('maplibre-gl/dist/maplibre-gl.css')]).then(([libre]) => {
       if (disposed || !container.current) return;
       try {
         libre.setWorkerUrl(mapWorkerUrl);
-        const instance = new libre.Map({ container: container.current, style: customStyle || `https://api.protomaps.com/styles/v5/${theme}/en.json?key=${encodeURIComponent(key!)}`, center: [originRef.current.lon, originRef.current.lat], zoom: 14.4, minZoom: 9, maxZoom: 18, interactive, dragRotate: false, touchPitch: false, attributionControl: false, renderWorldCopies: false });
+        const instance = new libre.Map({
+          container: container.current,
+          style: localMap
+            ? { version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': theme === 'light' ? '#f5f6f2' : '#20252c' } }] }
+            : customStyle || `https://api.protomaps.com/styles/v5/${theme}/en.json?key=${encodeURIComponent(key!)}`,
+          center: [originRef.current.lon, originRef.current.lat], zoom: centerPin ? 13.2 : 14.4,
+          minZoom: 9, maxZoom: 18, interactive, dragPan: centerPin ? { maxSpeed: 0 } : true,
+          dragRotate: false, touchPitch: false, attributionControl: false, renderWorldCopies: false,
+        });
         map.current = instance;
         instance.touchZoomRotate.disableRotation();
         instance.keyboard.disableRotation();
@@ -161,14 +174,31 @@ export default function MobilityMap({ origin, places, rides, positions, unit, ca
         instance.on('load', () => { if (!disposed) { clearTimeout(watchdog); setStatus('ready'); setGeneration(value => value + 1); update(); } });
         instance.on('error', () => { if (!disposed && !instance.isStyleLoaded()) setStatus('unavailable'); });
         instance.on('idle', () => { if (!disposed && instance.isStyleLoaded() && instance.areTilesLoaded()) setStatus('ready'); });
-        if (editing) instance.on('click', event => {
-          if (event.lngLat.lat >= 41.6 && event.lngLat.lat <= 42.1 && event.lngLat.lng >= -88 && event.lngLat.lng <= -87.45) onChange.current?.({ lat: event.lngLat.lat, lon: event.lngLat.lng });
+        if (centerPin) {
+          // Keep the pin fixed while panning. Resolve stops only once the
+          // camera settles, including keyboard, touch and wheel gestures.
+          instance.on('moveend', () => {
+            const point = instance.getCenter();
+            const lat = Number(point.lat.toFixed(6)), lon = Number(point.lng.toFixed(6));
+            const previous = originRef.current;
+            if (!validOrigin(lat, lon)) {
+              instance.jumpTo({ center: [previous.lon, previous.lat] });
+              setOutside(true);
+              return;
+            }
+            setOutside(false);
+            if (lat !== previous.lat || lon !== previous.lon) onChange.current?.({ lat, lon });
+          });
+        }
+        if (editing) instance.on('click', ({ lngLat }) => {
+          if (centerPin) instance.jumpTo({ center: lngLat });
+          else if (validOrigin(lngLat.lat, lngLat.lng)) onChange.current?.({ lat: lngLat.lat, lon: lngLat.lng });
         });
         resize = new ResizeObserver(() => { instance.resize(); if (!editing && !exploring.current) fitRef.current(); }); resize.observe(container.current);
       } catch { if (!disposed) setStatus('unavailable'); }
     }).catch(() => { if (!disposed) setStatus('unavailable'); });
     return () => { disposed = true; clearTimeout(watchdog); cancelAnimationFrame(frame); resize?.disconnect(); map.current?.remove(); map.current = null; };
-  }, [key, customStyle, theme, interactive, editing, attempt]);
+  }, [key, customStyle, theme, interactive, editing, centerPin, attempt, waitingForRoutes, waitingForRoutes && routesError]);
 
   function fit(allStops = false) {
     const instance = map.current;
@@ -215,11 +245,11 @@ export default function MobilityMap({ origin, places, rides, positions, unit, ca
 
   useEffect(() => {
     const instance = map.current;
-    if (!instance || !routes || !generation || editing || !instance.getStyle()) return;
+    if (!instance || !routes || !generation || (editing && !localMap) || !instance.getStyle()) return;
     let source = instance.getSource('transit-routes') as VectorTileSource | undefined;
     const previous = installedRoutes.current;
     if (source && previous && (previous.minzoom !== routes.minzoom || previous.maxzoom !== routes.maxzoom)) {
-      for (const kind of routeKinds) for (const suffix of ['', '-selected']) {
+      for (const kind of routeKinds) for (const suffix of ['', '-selected', '-label']) {
         const id = `transit-${kind}${suffix}`;
         if (instance.getLayer(id)) instance.removeLayer(id);
       }
@@ -245,7 +275,7 @@ export default function MobilityMap({ origin, places, rides, positions, unit, ca
             // Grow with the baked track spacing around the Loop.
             'line-width': kind === 'bus' || kind === 'pace' ? 3
               : ['interpolate', ['linear'], ['zoom'], 12, selected ? 2.5 : 1.3, 14, selected ? 2.7 : 1.7, 15, 3, 16, 4, 18, 5],
-            'line-opacity': selected ? .98 : contextOpacity[kind],
+            'line-opacity': selected ? .98 : (localMap ? localMapOpacity : contextOpacity)[kind],
             ...(kind === 'metra' ? { 'line-dasharray': [3, 1.5] } : {}),
           },
         });
@@ -255,7 +285,28 @@ export default function MobilityMap({ origin, places, rides, positions, unit, ca
         : ['==', ['get', 'kind'], kind]);
       instance.setLayoutProperty(id, 'visibility', layers[kind] ? 'visible' : 'none');
     }
-  }, [routes, generation, layers, pinnedRoutes]);
+    if (localMap) for (const kind of routeKinds) {
+      // On installations without a street map, use the server's route
+      // tiles and label the paths so the pin can still be placed by map.
+      const label = `transit-${kind}-label`;
+      if (!instance.getLayer(label)) {
+        instance.addLayer({
+          id: label, type: 'symbol', source: 'transit-routes', 'source-layer': 'routes',
+          filter: ['==', ['get', 'kind'], kind],
+          layout: {
+            'symbol-placement': 'line', 'symbol-spacing': 310, 'text-size': 13,
+            'text-font': ['DM Sans'], 'text-padding': 8,
+            'text-field': kind === 'bus' || kind === 'pace' ? ['concat', ['get', 'route'], ' · ', ['get', 'name']] : ['get', 'name'],
+          },
+          paint: {
+            'text-color': theme === 'light' ? '#25344a' : '#f5f6f2',
+            'text-halo-color': theme === 'light' ? '#f5f6f2' : '#20252c', 'text-halo-width': 2,
+          },
+        });
+      }
+      instance.setLayoutProperty(label, 'visibility', layers[kind] ? 'visible' : 'none');
+    }
+  }, [routes, generation, layers, pinnedRoutes, editing, localMap, theme]);
 
   const instance = map.current;
   const width = container.current?.clientWidth ?? 0;
@@ -305,7 +356,7 @@ export default function MobilityMap({ origin, places, rides, positions, unit, ca
   const originPoint = instance?.project([origin.lon, origin.lat]);
 
   return <div className={`mobility-map-container map-${theme}`}>
-    <div className="mobility-map-canvas" ref={container} aria-label={editing ? 'Interactive neighborhood map. Click to set your entrance; coordinate inputs are also available.' : 'Map of selected neighborhood mobility options'} />
+    <div className="mobility-map-canvas" ref={container} role="region" aria-label={centerPin ? 'Drag the map or click to set your display location' : editing ? 'Interactive neighborhood map. Click to set your entrance; coordinate inputs are also available.' : 'Map of selected neighborhood mobility options'} />
     {status === 'ready' && <>
       {!editing && <div className="map-layer-controls" aria-label="Map route layers">{(Object.keys(layerNames) as (keyof typeof layers)[]).map(kind => <button key={kind} type="button" aria-pressed={layers[kind]} onClick={() => setLayers(value => ({ ...value, [kind]: !value[kind] }))}><i className={`layer-line layer-${kind}`} aria-hidden="true" />{layerNames[kind]}</button>)}</div>}
       {markers.map(({ id, left, top, size }) => {
@@ -351,8 +402,9 @@ export default function MobilityMap({ origin, places, rides, positions, unit, ca
         </button>;
       })}
       {!editing && <div className="map-key"><MapPin aria-hidden="true" size={17} /> Board location <b>↑ N</b></div>}
-      {originPoint && <span className="map-origin" style={{ left: originPoint.x, top: originPoint.y }} role="img" aria-label="Board location" title="Board location"><MapPin aria-hidden="true" size={26} /></span>}
-      <div className="map-navigation" aria-label="Map navigation"><button aria-label="Zoom in" onClick={() => { exploring.current = true; instance?.zoomIn({ duration: reducedMotion() ? 0 : 150 }); }}><Plus size={18} /></button><button aria-label="Zoom out" onClick={() => { exploring.current = true; instance?.zoomOut({ duration: reducedMotion() ? 0 : 150 }); }}><Minus size={18} /></button><button aria-label={editing ? 'Center on pin' : 'Fit all stops'} onClick={() => { exploring.current = false; fit(true); }}><LocateFixed size={18} /></button></div>
+      {outside && <span role="status" className="map-boundary">Choose a location in the Chicago area.</span>}
+      {originPoint && <span className="map-origin" style={centerPin ? { left: '50%', top: '50%' } : { left: originPoint.x, top: originPoint.y }} role="img" aria-label="Board location" title="Board location"><MapPin aria-hidden="true" size={26} /></span>}
+      <div className="map-navigation" aria-label="Map navigation"><button aria-label="Zoom in" onClick={() => { exploring.current = true; instance?.zoomIn({ duration: reducedMotion() ? 0 : 150 }); }}><Plus size={18} /></button><button aria-label="Zoom out" onClick={() => { exploring.current = true; instance?.zoomOut({ duration: reducedMotion() ? 0 : 150 }); }}><Minus size={18} /></button>{!centerPin && <button aria-label={editing ? 'Center on pin' : 'Fit all stops'} onClick={() => { exploring.current = false; fit(true); }}><LocateFixed size={18} /></button>}</div>
       {selectedPoint && <section className="map-selected-detail" aria-label={selectedName + ' details'}
         onKeyDown={event => { if (event.key === 'Escape') closeDetail(); }}>
         <header><strong>{selectedName}</strong><button ref={detailClose} aria-label="Close vehicle details" onClick={closeDetail}><X size={18} /></button></header>
@@ -368,7 +420,7 @@ export default function MobilityMap({ origin, places, rides, positions, unit, ca
       </div>}
       {!editing && <div className="map-bottom-note">{routesError ? <><span>{routes ? 'Route update unavailable · saved paths' : 'Route lines unavailable'}</span><button onClick={() => setAttempt(v => v + 1)}>Retry</button></> : <span>Route paths{routes ? ` · ${new Date(routes.imported_at).toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric' })}` : ' loading…'} · may exclude detours</span>}</div>}
     </>}
-    {status !== 'ready' && <div className="map-state" role="status"><LocateFixed size={30} /><strong>{status === 'loading' ? 'Loading map…' : 'Map unavailable'}</strong><p>{status === 'loading' ? 'Loading streets and transit routes.' : 'Stops and arrivals are still available on the board.'}</p>{status === 'unavailable' && (key || customStyle) && <button type="button" className="map-retry" onClick={() => setAttempt(value => value + 1)}>Retry map</button>}</div>}
-    <div className="map-attribution">{!customStyle && <><a href="https://protomaps.com" target="_blank" rel="noreferrer">Protomaps</a><span>· ©</span><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a><span>·</span><a href="/data-notices.html#map-credits" target="_blank" rel="noreferrer">Map credits</a><span>· </span></>}<span>CTA</span><span className="metra-map-notice">{metraDisclaimer}{routes && ` Routes updated ${routes.imported_at.slice(0, 10)}.`}{places.some(place => place.provider_id === 'metra') && ` Stations: ${mode === 'demo' ? 'sample data' : stationDataDate(catalogVersion)}.`}</span></div>
+    {status !== 'ready' && <div className="map-state" role="status"><LocateFixed size={30} /><strong>{status === 'loading' ? 'Loading map…' : 'Map unavailable'}</strong><p>{status === 'loading' ? 'Loading the neighborhood map.' : editing ? 'Use your location or enter coordinates to place your pin.' : 'Stops and arrivals are still available on the board.'}</p>{status === 'unavailable' && <button type="button" className="map-retry" onClick={() => setAttempt(value => value + 1)}>Retry map</button>}</div>}
+    <div className="map-attribution">{!customStyle && key && <><a href="https://protomaps.com" target="_blank" rel="noreferrer">Protomaps</a><span>· ©</span><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a><span>·</span><a href="/data-notices.html#map-credits" target="_blank" rel="noreferrer">Map credits</a><span>· </span></>}<span>{localMap ? 'CTA ·' : 'CTA'}</span><span className="metra-map-notice">{metraDisclaimer}{routes && ` Routes updated ${routes.imported_at.slice(0, 10)}.`}{places.some(place => place.provider_id === 'metra') && ` Stations: ${mode === 'demo' ? 'sample data' : stationDataDate(catalogVersion)}.`}</span></div>
   </div>;
 }

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useNearby } from './useNearby';
-import { nearbyLocationOptions, validOrigin } from './location';
-import type { BoardConfig, Catalog, Origin, Selection } from './types';
+import { nearbyLocationOptions, selectionsForPlaces, validOrigin } from './location';
+import type { BoardConfig, Catalog, Origin } from './types';
 
 export function useLocationDraft(config: BoardConfig, catalog: Catalog, active = true) {
   const [coordinates, setCoordinates] = useState<{ latitude: string; longitude: string } | null>(null);
@@ -38,7 +38,7 @@ export function useLocationDraft(config: BoardConfig, catalog: Catalog, active =
     setFocusKey(value => value + 1);
   }
   function apply(current: BoardConfig): BoardConfig {
-    const selections: Selection[] = replaceStops ? chosen.map((place, index) => ({ id: `location:${crypto.randomUUID?.() ?? `${Date.now()}-${index}`}`, place_id: place.id, limit: 2 })) : current.selections;
+    const selections = replaceStops ? selectionsForPlaces(chosen) : current.selections;
     return { ...current, origin: moved ? origin : current.origin, label: name.trim(), selections };
   }
   function toggleStop(id: string) {
