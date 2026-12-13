@@ -13,12 +13,41 @@ type Props = {
   announce: (message: string, isError?: boolean) => void;
 };
 
+type LocationControlProps = Pick<Props, 'draft' | 'announce' | 'config'>;
+
+export function LocateButton({ draft, announce, config }: LocationControlProps) {
+  const [locating, setLocating] = useState(false);
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+
+  function useLocation() {
+    if (!navigator.geolocation) { announce('Location is unavailable in this browser. Use the map or coordinates instead.', true); return; }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(position => {
+      if (!mounted.current) return;
+      setLocating(false);
+      if (!validOrigin(position.coords.latitude, position.coords.longitude)) { announce('Your location is outside the Chicago service area. Choose a Chicago entrance with the map or coordinates.', true); return; }
+      draft.setOrigin({ lat: position.coords.latitude, lon: position.coords.longitude }, true);
+      announce(`Location found with approximately ${formatDistance(position.coords.accuracy, config.preferences.distance_unit)} accuracy. Adjust the pin if needed.`);
+    }, error => {
+      if (!mounted.current) return;
+      setLocating(false); announce(error.code === 1 ? 'Location permission was declined. You can still place a pin or enter coordinates.' : 'Couldn’t find your location. Try a map pin or coordinates.', true);
+    }, { enableHighAccuracy: true, timeout: 12_000, maximumAge: 60_000 });
+  }
+  return <button className="secondary-button" onClick={useLocation} disabled={locating}><LocateFixed size={17} />{locating ? 'Finding your location…' : 'Use my location'}</button>;
+}
+
+export function CoordinateFields({ draft }: Pick<Props, 'draft'>) {
+  return <details className="location-details"><summary>Enter coordinates</summary><div className="coordinate-fields">
+      <label htmlFor="latitude">Latitude<input id="latitude" type="number" min="41.6" max="42.1" step="0.000001" value={draft.latitude} onChange={event => draft.setCoordinate('latitude', event.target.value)} onBlur={() => { if (draft.valid) draft.recenter(); }} /></label>
+      <label htmlFor="longitude">Longitude<input id="longitude" type="number" min="-88" max="-87.45" step="0.000001" value={draft.longitude} onChange={event => draft.setCoordinate('longitude', event.target.value)} onBlur={() => { if (draft.valid) draft.recenter(); }} /></label>
+    </div>{!draft.valid && <p className="field-hint" role="status">Enter valid Chicago coordinates: latitude 41.60–42.10 and longitude −88.00 to −87.45.</p>}</details>;
+}
+
 export default function LocationSettings({ config, catalog, providers, mode, draft, announce }: Props) {
   const [address, setAddress] = useState('');
   const [candidates, setCandidates] = useState<GeocodeResponse['candidates']>([]);
   const [searching, setSearching] = useState(false);
-  const [locating, setLocating] = useState(false);
-  const [accuracy, setAccuracy] = useState<number | null>(null);
   const requestRef = useRef<AbortController | null>(null);
   const deadlineRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mounted = useRef(true);
@@ -53,25 +82,10 @@ export default function LocationSettings({ config, catalog, providers, mode, dra
       if (mounted.current && requestRef.current === controller) setSearching(false);
     }
   }
-  function useLocation() {
-    if (!navigator.geolocation) { announce('Location is unavailable in this browser. Use the map or coordinates instead.', true); return; }
-    setLocating(true);
-    navigator.geolocation.getCurrentPosition(position => {
-      if (!mounted.current) return;
-      setLocating(false);
-      if (!validOrigin(position.coords.latitude, position.coords.longitude)) { announce('Your location is outside the Chicago service area. Choose a Chicago entrance with the map or coordinates.', true); return; }
-      setAccuracy(Math.round(position.coords.accuracy));
-      draft.setOrigin({ lat: position.coords.latitude, lon: position.coords.longitude }, true);
-      announce(`Location found with approximately ${formatDistance(position.coords.accuracy, config.preferences.distance_unit)} accuracy. Adjust the pin, then apply your location.`);
-    }, error => {
-      if (!mounted.current) return;
-      setLocating(false); announce(error.code === 1 ? 'Location permission was declined. You can still place a pin or enter coordinates.' : 'Couldn’t find your location. Try a map pin or coordinates.', true);
-    }, { enableHighAccuracy: true, timeout: 12_000, maximumAge: 60_000 });
-  }
   return <div className="settings-stack location-settings">
     <div className="settings-intro"><h3>Drop a pin</h3><p>Pan and zoom to your corner, then click to place your pin. Apply when it looks right.</p></div>
     <div className="setup-map"><MobilityMap mode={mode} catalogVersion={catalog.version} origin={draft.origin} places={[]} interactive onOriginChange={origin => draft.setOrigin(origin)} focusKey={draft.focusKey} theme={config.preferences.theme} /></div>
-    <div className="location-alternatives"><button className="secondary-button" onClick={useLocation} disabled={locating}><LocateFixed size={17} />{locating ? 'Finding your location…' : 'Use my location'}</button><span>{draft.dirty ? 'Preview · not applied yet' : 'Your saved location'}</span></div>
+    <div className="location-alternatives"><LocateButton draft={draft} config={config} announce={announce} /><span>{draft.dirty ? 'Preview · not applied yet' : 'Your saved location'}</span></div>
     <div className="location-name"><label className="stacked-label">Location name<input value={draft.name} maxLength={80} onChange={event => draft.setName(event.target.value)} placeholder="Your neighborhood or corner" /></label>{draft.name !== draft.suggestedName && draft.suggestedName !== 'My neighborhood' && <button className="text-button" onClick={() => draft.setName(draft.suggestedName)}>Use nearby name: {draft.suggestedName}</button>}</div>
     <fieldset className="location-stops"><legend>Stops for this location</legend><p className="field-hint">Moving the pin selects nearby stops and stations by default. Nearby vehicle searches always follow your pin.</p>
       {distantStops > 0 && <p className="location-distance-note">{distantStops} of your pinned stops {distantStops === 1 ? 'is' : 'are'} more than {formatDistance(2000, config.preferences.distance_unit)} from this pin.</p>}
@@ -91,14 +105,11 @@ export default function LocationSettings({ config, catalog, providers, mode, dra
       </div>
       {draft.replaceStops && draft.suggestions.length > 0 && draft.chosen.length === 0 && <p className="field-hint" role="status">Choose at least one stop or keep your current pins.</p>}
     </fieldset>
-    <details className="location-details"><summary>Enter coordinates</summary><div className="coordinate-fields">
-      <label htmlFor="latitude">Latitude<input id="latitude" type="number" min="41.6" max="42.1" step="0.000001" value={draft.latitude} onChange={event => draft.setCoordinate('latitude', event.target.value)} onBlur={() => { if (draft.valid) draft.recenter(); }} /></label>
-      <label htmlFor="longitude">Longitude<input id="longitude" type="number" min="-88" max="-87.45" step="0.000001" value={draft.longitude} onChange={event => draft.setCoordinate('longitude', event.target.value)} onBlur={() => { if (draft.valid) draft.recenter(); }} /></label>
-    </div>{!draft.valid && <p className="field-hint" role="status">Enter valid Chicago coordinates: latitude 41.60–42.10 and longitude −88.00 to −87.45.</p>}</details>
+    <CoordinateFields draft={draft} />
     <details className="location-details"><summary>Find an address</summary>
       <form onSubmit={event => void searchAddress(event)} className="address-form"><label htmlFor="board-address">Find a Chicago address</label><div className="input-action"><span className="input-icon"><Search size={18} /></span><input id="board-address" value={address} onChange={event => setAddress(event.target.value)} placeholder="Street address, Chicago, IL" maxLength={200} /><button className="primary-button" type="submit" disabled={searching || !address.trim()}>{searching ? 'Searching…' : 'Find address'}</button></div><p className="field-hint">Searching sends the address you submit to Geocodio when connected. Enter an address only, without names or other personal details.</p></form>
       {candidates.length > 0 && <div className="address-candidates" aria-label="Address results">{candidates.map((candidate, index) => <button key={`${candidate.lat}-${candidate.lon}-${index}`} onClick={() => { draft.setOrigin(candidate, true); setCandidates([]); }}><MapPin size={17} /><span>{candidate.label}</span><ChevronRight size={17} /></button>)}</div>}
     </details>
-    <p className="field-hint">{accuracy !== null && `GPS accuracy: approximately ${formatDistance(accuracy, config.preferences.distance_unit)}. `}Distances are straight-line estimates. Your pin and location name are saved only when you apply. Address searches are not saved.</p>
+    <p className="field-hint">Distances are straight-line estimates. Your pin and location name are saved only when you apply. Address searches are not saved.</p>
   </div>;
 }

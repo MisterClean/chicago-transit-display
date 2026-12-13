@@ -1,11 +1,10 @@
 import { expect, test } from '@playwright/test';
+import { savedBoard } from './saved-board';
 import { createDemoBoard, defaultConfig, demoCatalog } from '../../src/lib/demo';
 import type { BoardQuery } from '../../src/lib/types';
 
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
-    if (!localStorage.getItem('near-next:mode')) localStorage.setItem('near-next:mode', 'demo');
-  });
+  await savedBoard(page);
   await page.route('https://api.protomaps.com/**', route => route.abort());
 });
 

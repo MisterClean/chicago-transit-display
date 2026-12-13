@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { capabilitiesSchema, catalogSchema, boardSchema, configSchema } from './schema';
 import { createDemoBoard, demoCatalog } from './demo';
-import { loadConfig, serializeConfig, STORAGE_KEY } from './config';
+import { loadConfig, resetConfig, serializeConfig, STORAGE_KEY } from './config';
 import type { BoardConfig, BoardQuery, BoardResponse, Catalog, DataMode, Provider } from './types';
 
 import { receiver, subscribe } from './delivery';
 import { sharedMobility, visibleConfig } from './features';
 
 const MODE_KEY = 'near-next:mode';
-function initialMode(): DataMode {
-  if (window.location.hash.startsWith('#v1=')) return new URLSearchParams(window.location.hash.slice(1)).get('mode') === 'demo' ? 'demo' : 'live';
+function initialMode(useLink: boolean): DataMode {
+  if (useLink && window.location.hash.startsWith('#v1=')) return new URLSearchParams(window.location.hash.slice(1)).get('mode') === 'demo' ? 'demo' : 'live';
   try { return localStorage.getItem(MODE_KEY) === 'demo' ? 'demo' : 'live'; } catch { return 'live'; }
 }
 class RetryError extends Error {
@@ -34,14 +34,15 @@ export function toBoardQuery(config: BoardConfig): BoardQuery {
 
 export function useBoard() {
   const [initial] = useState(loadConfig);
-  const [savedConfig, setConfig] = useState<BoardConfig>(initial.config);
+  const [needsLocation, setNeedsLocation] = useState(!initial.config);
+  const [savedConfig, setConfig] = useState<BoardConfig>(() => initial.config ?? resetConfig());
   const config = useMemo(() => visibleConfig(savedConfig), [savedConfig]);
-  const [mode, setModeState] = useState<DataMode>(initialMode);
-  const [board, setBoard] = useState<BoardResponse | null>(() => mode === 'demo' ? createDemoBoard(config) : null);
+  const [mode, setModeState] = useState<DataMode>(() => initialMode(!initial.warning));
+  const [board, setBoard] = useState<BoardResponse | null>(() => !needsLocation && mode === 'demo' ? createDemoBoard(config) : null);
   const [catalog, setCatalog] = useState<Catalog>(() => mode === 'demo' ? demoCatalog : { version: '', places: [], coverage_note: 'Connecting to the live place catalog.' });
   const [providers, setProviders] = useState<Provider[]>(() => board?.providers ?? []);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(initial.warning ?? null);
+  const [error, setError] = useState<string | null>(null);
   const [storageWarning, setStorageWarning] = useState<string | null>(initial.warning ?? null);
   const [online, setOnline] = useState(navigator.onLine);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -57,6 +58,11 @@ export function useBoard() {
   const positions = config.preferences.show_map && query.selections.some(item => item.place_id.startsWith('cta:'));
   const [snapshotQueryKey, setSnapshotQueryKey] = useState(queryKey);
   const refresh = useCallback(() => setRefreshKey(value => value + 1), []);
+  function createBoard(next: BoardConfig) {
+    setConfig(next);
+    setNeedsLocation(false);
+    setStorageWarning(null);
+  }
   const setMode = useCallback((next: DataMode) => {
     if (next === mode) return;
     setBoard(null); setError(null); setProviders([]); catalogVersion.current = '';
@@ -65,11 +71,12 @@ export function useBoard() {
     try { localStorage.setItem(MODE_KEY, next); } catch { setStorageWarning('Browser storage is unavailable. Export settings to keep a copy.'); }
   }, [mode]);
   useEffect(() => {
+    if (needsLocation) return;
     const valid = configSchema.safeParse({ ...savedConfig, selections: toBoardQuery(savedConfig).selections });
     if (!valid.success) return; // Keep the last valid save while a form field is incomplete.
     try { localStorage.setItem(STORAGE_KEY, serializeConfig(valid.data)); }
     catch { setStorageWarning('Settings could not be saved in this browser. Export settings to keep a copy.'); }
-  }, [savedConfig]);
+  }, [savedConfig, needsLocation]);
   useEffect(() => {
     // A shared link imports an independent copy once. Future reloads use local edits.
     if (window.location.hash.startsWith('#v1=') && !initial.warning) {
@@ -107,6 +114,7 @@ export function useBoard() {
     const poll = async () => {
       if (disposed) return;
       if (mode === 'demo') {
+        if (needsLocation) return;
         const response = createDemoBoard(config);
         setBoard(response); setSnapshotQueryKey(queryKey); setProviders(response.providers); setCatalog(demoCatalog); setLoading(false); setError(null);
         timer = setTimeout(poll, 30000); return;
@@ -136,6 +144,9 @@ export function useBoard() {
             catalogVersion.current = current.version;
           }
         }
+        // The picker needs the catalog, but only a confirmed pin should
+        // start a board subscription or request vehicle positions.
+        if (needsLocation) { failures = 0; setError(null); return; }
         if (localized.current && Date.now() >= nextSocket.current && typeof WebSocket !== 'undefined'
           && typeof DecompressionStream !== 'undefined' && (location.protocol === 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname))) {
           try {
@@ -168,15 +179,18 @@ export function useBoard() {
         if (err instanceof RetryError && err.delay) retryAt.current = Date.now() + next;
       } finally {
         clearTimeout(timeout); controller.signal.removeEventListener('abort', cancel);
-        if (!disposed && !streaming) { setLoading(false); timer = setTimeout(poll, next); }
+        if (!disposed && !streaming) {
+          setLoading(false);
+          if (!needsLocation || failures) timer = setTimeout(poll, next);
+        }
       }
     };
     void poll();
     return () => { disposed = true; controller.abort(); clearTimeout(timer); };
     // Only map visibility affects which feeds are requested.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, queryKey, positions, refreshKey, online, visible]);
+  }, [needsLocation, mode, queryKey, positions, refreshKey, online, visible]);
   // Keep retry snapshots for the same request only. Never show the previous
   // neighborhood's vehicles or stop cards under a newly applied location.
-  return { config, setConfig, board: snapshotQueryKey === queryKey ? board : null, catalog, providers: providers.filter(p => sharedMobility || ['cta_bus', 'cta_rail', 'metra'].includes(p.id)), loading, error: error || storageWarning, online, refresh, mode, setMode };
+  return { needsLocation, createBoard, config, setConfig, board: snapshotQueryKey === queryKey ? board : null, catalog, providers: providers.filter(p => sharedMobility || ['cta_bus', 'cta_rail', 'metra'].includes(p.id)), loading, error: error || storageWarning, online, refresh, mode, setMode };
 }

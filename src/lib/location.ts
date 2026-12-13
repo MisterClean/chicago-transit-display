@@ -1,5 +1,5 @@
 import { distanceMeters } from './format';
-import type { Origin, Place } from './types';
+import type { Origin, Place, Selection } from './types';
 
 export const validOrigin = (lat: number, lon: number) => Number.isFinite(lat) && Number.isFinite(lon) && lat >= 41.6 && lat <= 42.1 && lon >= -88 && lon <= -87.45;
 
@@ -24,6 +24,13 @@ export function nearbyLocationOptions(origin: Origin, places: Place[]) {
     return true;
   });
   return { suggestions, suggestedName: nearby[0]?.distance <= 400 ? nearby[0].name.slice(0, 80) : 'My neighborhood' };
+}
+
+export function selectionsForPlaces(places: Place[]): Selection[] {
+  return places.map((place, index) => ({
+    id: `location:${crypto.randomUUID?.() ?? `${Date.now()}-${index}`}`,
+    place_id: place.id, limit: 2,
+  }));
 }
 
 export function stopName(place: Place) {

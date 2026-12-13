@@ -21,6 +21,7 @@ const capabilities = () => ({ schema_version: 1, catalog_version: demoCatalog.ve
 beforeEach(() => {
   vi.useFakeTimers();
   localStorage.clear();
+  localStorage.setItem('near-next:board:v1', JSON.stringify(defaultConfig));
   history.replaceState(null, '', '/');
   Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -46,6 +47,24 @@ describe('board requests and recovery', () => {
     expect(fixed).not.toHaveProperty('preferences');
     expect(fixed).not.toHaveProperty('origin');
     expect(toBoardQuery(original).origin).toEqual(original.origin);
+  });
+
+  it('loads the picker catalog without saving or subscribing to the example location', async () => {
+    localStorage.removeItem('near-next:board:v1');
+    const fetchMock = vi.fn(async (url: string) => respond(url.endsWith('catalog') ? demoCatalog
+      : url.endsWith('capabilities') ? capabilities() : createDemoBoard(defaultConfig)));
+    vi.stubGlobal('fetch', fetchMock);
+    await act(async () => root.render(<Harness />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
+    expect(current.needsLocation).toBe(true);
+    expect(current.catalog).toEqual(demoCatalog);
+    expect(current.board).toBeNull();
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/v1/capabilities', '/api/v1/catalog']);
+    expect(localStorage.getItem('near-next:board:v1')).toBeNull();
+    await act(async () => current.createBoard(config()));
+    expect(current.needsLocation).toBe(false);
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toEqual('/api/v1/board/query');
+    expect(JSON.parse(localStorage.getItem('near-next:board:v1')!)).toEqual(config());
   });
 
   it('runs an explicit demo without calling live APIs', async () => {
@@ -97,6 +116,7 @@ describe('board requests and recovery', () => {
   });
 
   it('starts a new display in live mode and shows a connection error instead of demo arrivals', async () => {
+    localStorage.removeItem('near-next:board:v1');
     const fetchMock = vi.fn(async () => respond({ error: 'Fixture unavailable' }, 503));
     vi.stubGlobal('fetch', fetchMock);
     await act(async () => root.render(<Harness />));
@@ -136,7 +156,7 @@ describe('board requests and recovery', () => {
     await act(async () => root.render(<Harness />));
     expect(current.board?.server_time).toBe(snapshot.server_time);
     const requests = fetchMock.mock.calls.length;
-    await act(async () => current.setConfig(previous => ({ ...previous, label: 'Changed locally', preferences: { ...previous.preferences, theme: 'light' } })));
+    await act(async () => current.setConfig(previous => ({ ...previous, label: 'Changed locally', preferences: { ...previous.preferences, theme: 'dark' } })));
     expect(fetchMock).toHaveBeenCalledTimes(requests);
     failBoard = true;
     await act(async () => current.refresh());

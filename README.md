@@ -10,7 +10,7 @@ A self-hosted departure board for CTA buses, ‘L’ trains, and Metra. Pin the 
 
 ## Quick start
 
-**Docker runs the full site without API keys.** On first start, the server downloads public CTA and Metra timetables. [Live CTA predictions and the map](#live-data-and-maps) are optional.
+**Docker runs the full site without API keys.** On first start, the server downloads public CTA and Metra timetables. [Live CTA predictions and a street map](#live-data-and-maps) are optional. The built-in route map works without a key.
 
 ```sh
 git clone https://github.com/MisterClean/chicago-transit-display.git
@@ -20,17 +20,19 @@ docker run --rm -p 127.0.0.1:8080:8080 \
   -v chicago-display-data:/data chicago-display
 ```
 
-Open [127.0.0.1:8080](http://127.0.0.1:8080) in a browser. A new board starts in **Live** mode with River North stops. You can search for stops while the timetables import. Once they’re ready, look for **Scheduled** beside each destination. The Docker volume keeps the timetables between runs.
+Open [127.0.0.1:8080](http://127.0.0.1:8080) in a browser. On your first visit, drag the map under the pin or click a location. Check the nearby feeds and choose **Create display**. You can also use your device location or enter coordinates. New boards start in **Live** mode with a light theme, the map, service notices and all available nearby feeds. Your browser saves the pin when you confirm. Saved boards and display links open directly.
 
-**For a frontend-only preview**, run `npm ci` and `npm run dev` from the repository root with Node.js 22.12+. Open [127.0.0.1:5173](http://127.0.0.1:5173) and switch **Live** to **Demo** in the bottom bar. The initial connection warning is expected without the [Rust server](#development). Demo uses sample arrivals and a small River North stop list. Toggle **Map** off if you see **Map unavailable**.
+Once the timetables finish importing, look for **Scheduled** beside each destination. The Docker volume keeps the timetables between runs.
+
+**For a frontend-only preview**, run `npm ci` and `npm run dev` from the repository root with Node.js 22.12+. Open [127.0.0.1:5173](http://127.0.0.1:5173) and choose **Try the River North demo** when the stop search fails without the [Rust server](#development). Choose **Create display** to view sample arrivals. On an existing board, switch **Live** to **Demo** in the bottom bar.
 
 ## Set up a screen
 
 Build a board for Belmont station and the 77 bus in **Live** mode. You can follow along without a map key or location permission.
 
-1. Open **Customize → Location → Enter coordinates**. Set latitude to `41.93975` and longitude to `-87.65338`.
-2. Under **Replace with nearby stops**, keep Belmont station and both directions of the 77. Uncheck the other suggestions and select **Apply location**.
-3. In **Connections → Pinned & order**, set Belmont’s **Route** to **Brown** and **Per direction** to **2**. Leave **Destination** blank for both Kimball and Loop trains, or enter a full destination name to keep just that direction.
+1. Select **Enter coordinates** on the welcome screen. Set latitude to `41.93975` and longitude to `-87.65338`, then select **Create display**. For an existing board, use **Customize → Location → Enter coordinates** and **Apply location**.
+2. Open **Customize → Connections → Pinned & order**. Keep Belmont station and both directions of the 77. Remove any other connections you don’t want.
+3. In the same list, set Belmont’s **Route** to **Brown** and **Per direction** to **2**. Leave **Destination** blank for both Kimball and Loop trains, or enter a full destination name to keep just that direction.
 4. Select **Done**. With service in both directions, those three pins give you four rows. To add more, search by stop or route in **Connections → Find nearby**. Choose **Chicago region** in the **Within** menu for distant stations.
 
 For your own board, drop a pin at the entrance, choose **Use my location**, or enter coordinates. Distances are straight-line estimates from this point. **Keep my pinned stops** recalculates distances when you move the pin. A board holds up to 12 cards with one to five times per route and destination.
@@ -44,7 +46,7 @@ The bottom bar switches views while keeping your pins. **Timeline** shows gaps o
 | [![Board view with a row per destination and columns for Next and Then.](docs/board.png)](docs/board.png) | [![Panels view with four color-coded station signs and both directions grouped under each train station.](docs/panels.png)](docs/panels.png) |
 | Scan **Next** and **Then** for each destination. | Group every destination under its stop. |
 
-With a [basemap configured](#live-data-and-maps), select **Map** alongside any view. Tap a square stop sign for departures or a round CTA vehicle marker for its distance and report age. **Fit all stops** includes pins from every page.
+Select **Map** alongside any view. A [configured basemap](#live-data-and-maps) adds street detail to the route map. Tap a square stop sign for departures or a round CTA vehicle marker for its distance and report age. **Fit all stops** includes pins from every page.
 
 On hosts with **Divvy** enabled, use **Connections → Divvy** to pin a dock or search for nearby e-bikes and scooters. The first dock and up to two searches stay visible while transit pages rotate. A dash means the count is unknown. Zero means none were available. **Last known** marks an older report.
 
@@ -77,7 +79,7 @@ All four integrations are optional. **Every `VITE_*` value is public.** Keep CTA
 | --- | --- |
 | [CTA GTFS Realtime](https://transitdata.transitchicago.com/) | One server key, `CTA_GTFS_RT_API_KEY`, covers bus and rail predictions and positions. Set `CTA_DAILY_BUDGET` to this service’s share of your allowance. |
 | Street map | Build with an origin-restricted public `VITE_PROTOMAPS_API_KEY` or a MapLibre style URL in `VITE_MAP_STYLE_URL`. For a custom style, set the server’s `MAP_ORIGINS` to the space-separated HTTPS origins for the style, tiles, sprites, and fonts. |
-| Divvy | Set `VITE_DIVVY_ENABLED=true` in the browser build and `DIVVY_ENABLED=true` on the server. |
+| Divvy | The browser includes Divvy by default. Set `DIVVY_ENABLED=true` on the server to connect it. Set `VITE_DIVVY_ENABLED=false` at build time to omit Divvy entirely. |
 | Address search | Set `GEOCODIO_API_KEY` and a positive `GEOCODIO_DAILY_BUDGET` on the server. The budget defaults to zero. |
 
 For local development, put [browser settings](.env.example) in `.env.local` and [server settings](server/.env.example) in `server/.env`. Restart the affected process after editing.
@@ -121,7 +123,7 @@ Use **Node.js 22.12+** (CI uses 24) and **Rust 1.94+**. From the repository root
 | `npm run dev:server` | The Rust API listens on [port 3001](http://127.0.0.1:3001/health/ready). Timetables and request budgets live in `server/data/runtime` by default. |
 | `npm run dev` | Vite serves the board on [port 5173](http://127.0.0.1:5173) and proxies `/api`, `/catalog`, and `/health` to the API. Override the target with `API_PROXY_TARGET`. |
 
-Development shows Divvy controls by default even when the server integration is off. For the transit-only layout that ships in Docker, set `VITE_DIVVY_ENABLED=false` in `.env.local` before starting Vite in a fresh browser profile.
+New displays include the nearest suggested stops and stations without route or destination filters. When Divvy is connected, they also include nearby e-bike and scooter searches. Existing boards keep their saved choices and theme.
 
 ### Query one stop
 
@@ -167,7 +169,7 @@ Run **one always-on instance** of the [Docker image](Dockerfile) with a persiste
 
 Before putting a screen into service, check `/health/ready` for the server and stop catalog, then `/api/v1/capabilities` for each operator’s `active_source` and schedule coverage. Open a real stop and verify its departures. Readiness can succeed during the first timetable import.
 
-**Public launch review is still open.** Check the [provider review](docs/mobility-compliance-review.md) before publishing. Keep Divvy and Geocodio off for public use until their data, branding, and account permissions are resolved.
+**Public launch review is still open.** Check the [provider review](docs/mobility-compliance-review.md) before publishing. For public use, build with `VITE_DIVVY_ENABLED=false` and keep Divvy and Geocodio off on the server until their data, branding, and account permissions are resolved.
 
 ## License and data notices
 
