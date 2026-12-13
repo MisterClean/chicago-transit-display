@@ -127,52 +127,144 @@ async fn disabled_divvy_station_preserves_saved_selection_as_not_connected() {
 }
 
 #[tokio::test]
-async fn static_spa_route_serves_index_but_unknown_api_keeps_json_404() {
-    let path = std::env::temp_dir().join(format!("near-and-next-test-{}", std::process::id()));
-    std::fs::create_dir_all(&path).unwrap();
-    std::fs::write(
-        path.join("index.html"),
-        "<!doctype html><title>Test app</title>",
-    )
-    .unwrap();
+async fn only_display_routes_serve_the_application_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    std::fs::write(path.join("index.html"), "Test app").unwrap();
     let app = router(
         AppState::new(Settings::default()).unwrap(),
-        Some(path.clone()),
+        Some(path.into()),
     );
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/display")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert!(
-        response.headers()["content-type"]
-            .to_str()
-            .unwrap()
-            .contains("text/html")
+    for uri in [
+        "/",
+        "/display",
+        "/display/",
+        "/index.html",
+        "/display?mode=live",
+    ] {
+        let response = app
+            .clone()
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        assert_eq!(response.headers()["cache-control"], "no-cache");
+        assert!(
+            response.headers()["content-type"]
+                .to_str()
+                .unwrap()
+                .contains("text/html")
+        );
+        assert_eq!(
+            response.into_body().collect().await.unwrap().to_bytes(),
+            "Test app"
+        );
+    }
+}
+
+#[tokio::test]
+async fn unlisted_files_and_unknown_routes_return_non_cacheable_json_404() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    std::fs::create_dir(path.join("assets")).unwrap();
+    std::fs::create_dir(path.join("fonts")).unwrap();
+    for file in [
+        "index.html",
+        ".env",
+        "notes.txt",
+        "fonts/notes.txt",
+        "assets/settings.js",
+        "assets/index-12345678.js.map",
+    ] {
+        std::fs::write(path.join(file), "private fixture").unwrap();
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(path.join("notes.txt"), path.join("privacy.html")).unwrap();
+        std::os::unix::fs::symlink(path.join("notes.txt"), path.join("assets/link-12345678.js"))
+            .unwrap();
+    }
+    let app = router(
+        AppState::new(Settings::default()).unwrap(),
+        Some(path.into()),
     );
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri("/api/unknown")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert!(
-        response.headers()["content-type"]
-            .to_str()
-            .unwrap()
-            .contains("application/json")
+    for uri in [
+        "/api/unknown",
+        "/unknown",
+        "/display/unknown",
+        "/.env",
+        "/notes.txt",
+        "/fonts/notes.txt",
+        "/assets/settings.js",
+        "/assets/index-12345678.js.map",
+        "/assets/missing-12345678.js",
+        "/privacy.html",
+        "/assets/link-12345678.js",
+    ] {
+        let response = app
+            .clone()
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
+        assert_eq!(response.headers()["content-type"], "application/json");
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap(),
+            json!({"error":"Endpoint not found."})
+        );
+    }
+}
+
+#[tokio::test]
+async fn public_resources_preserve_their_cache_policy() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    std::fs::create_dir(path.join("assets")).unwrap();
+    std::fs::create_dir(path.join("fonts")).unwrap();
+    let files = [
+        "favicon.svg",
+        "privacy.html",
+        "data-notices.html",
+        "sw.js",
+        "fonts/dm-sans-latin-variable.woff2",
+        "fonts/manrope-latin-variable.woff2",
+        "fonts/DM-Sans-OFL.txt",
+        "fonts/Manrope-OFL.txt",
+        "assets/maplibre-gl-worker-Ab_1-345.js",
+        "assets/index-12345678.css",
+    ];
+    for file in files {
+        std::fs::write(path.join(file), file).unwrap();
+    }
+    let app = router(
+        AppState::new(Settings::default()).unwrap(),
+        Some(path.into()),
     );
-    std::fs::remove_dir_all(path).unwrap();
+    for file in files {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/{file}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{file}");
+        let cache = if file.starts_with("assets/") {
+            "public, max-age=31536000, immutable"
+        } else {
+            "no-cache"
+        };
+        assert_eq!(response.headers()["cache-control"], cache);
+        assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+        assert_eq!(
+            response.into_body().collect().await.unwrap().to_bytes(),
+            file
+        );
+    }
 }
 
 #[tokio::test]

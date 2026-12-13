@@ -1,4 +1,5 @@
 mod ingress;
+mod site;
 pub use ingress::Ingress;
 
 use crate::{
@@ -30,11 +31,7 @@ use std::{
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tower_http::{
-    compression::CompressionLayer,
-    services::{ServeDir, ServeFile},
-    set_header::SetResponseHeaderLayer,
-};
+use tower_http::{compression::CompressionLayer, set_header::SetResponseHeaderLayer};
 
 pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router {
     let api = Router::new()
@@ -70,15 +67,9 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
                 .route("/{version}/places.json", get(versioned_catalog))
                 .fallback(not_found),
         );
-    router = if let Some(path) = static_dir {
-        router
-            .nest_service("/assets", ServeDir::new(path.join("assets")))
-            .fallback_service(
-                ServeDir::new(&path).fallback(ServeFile::new(path.join("index.html"))),
-            )
-    } else {
-        router.fallback(not_found)
-    };
+    if let Some(path) = static_dir {
+        router = site::mount(router, &path);
+    }
     let maps = format!(
         "https://api.protomaps.com https://protomaps.github.io {}",
         state.settings.map_origins.join(" ")
@@ -86,6 +77,7 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
     let csp=HeaderValue::from_str(&format!("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: {maps}; connect-src 'self' blob: {maps}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")).expect("validated HTTPS origins");
     let admission = state.admission.clone();
     router
+        .fallback(not_found)
         .layer(axum::Extension(crate::delivery::Connections::new(
             &state.metrics,
         )))

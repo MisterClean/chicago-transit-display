@@ -40,6 +40,11 @@ test('production shell reloads offline without caching live data and reconnects 
   const policy = await context.newPage();
   await policy.goto('/privacy.html');
   await expect(policy.getByRole('heading', { name: 'Privacy and your choices' })).toBeVisible();
+  await policy.goto('/data-notices.html');
+  await expect(policy.getByRole('heading', { name: 'Data notices', exact: true })).toBeVisible();
+  await policy.goto('/display');
+  await expect(policy.locator('.intro-copy h1')).toContainText('Offline test lobby');
+  await expect(policy.goto('/unrecognized-page')).rejects.toThrow(/net::ERR_/);
   await policy.close();
   await context.setOffline(false);
   await expect(page.locator('.vehicle-row').first()).toBeVisible();

@@ -6,4 +6,14 @@ Only the latest release is supported during the MVP stage. The repository has no
 
 Vite environment variables are public browser configuration. Use only the public Protomaps key there and restrict allowed origins in Protomaps. Server-only CTA and Geocodio keys belong in the process environment. Environment files and build output are ignored by Git. Backend logs must not include provider request URLs with query-string credentials, geocoding bodies, or full configurations.
 
-A display link reveals coordinates and pinned stops. Anyone who has it can import an independent copy. The fragment is not encryption or access control. Physical kiosk control and wake locks are also not security boundaries.
+## Public files
+
+Run `npm run build` to validate the release against Vite’s bundle manifest and the approved static files. Keep `STATIC_DIR` read-only for the server process and separate from runtime data. The server registers exact file paths at startup. Only `/`, `/index.html`, `/display` and `/display/` load the board shell. Unknown paths return a non-cacheable 404.
+
+When adding a public file, update the build check in [build-sw.mjs](scripts/build-sw.mjs) and the server routes in [site.rs](server/src/api/site.rs). Keep the build and API tests in sync. Do not add environment files, source maps, backups or runtime data to the public directory.
+
+For unexpected requests, compare response status, content type and deployed file inventory before assuming disclosure. If a private value was served, revoke or rotate it at the provider and remove the exposed copy, including any cached copies. A user-agent block only filters requests that identify themselves that way.
+
+## Display links
+
+A display link includes pinned stops and may include coordinates if the sender opts in. Anyone who has it can import an independent copy. The fragment provides no encryption or access control. Physical kiosk controls and wake locks also provide no access control.

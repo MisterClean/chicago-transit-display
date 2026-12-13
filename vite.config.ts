@@ -11,6 +11,6 @@ export default defineConfig(({ mode }) => {
         ws: path === '/api', target: env.API_PROXY_TARGET || 'http://127.0.0.1:3001', changeOrigin: false,
       }])),
     },
-    build: { chunkSizeWarningLimit: 1100 },
+    build: { chunkSizeWarningLimit: 1100, manifest: true },
   };
 });
