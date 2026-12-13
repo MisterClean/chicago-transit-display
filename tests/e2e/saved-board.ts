@@ -6,6 +6,7 @@ import type { DataMode } from '../../src/lib/types';
 export async function savedBoard(page: Page, mode: DataMode = 'demo') {
   await page.addInitScript(({ config, mode }) => {
     if (!localStorage.getItem('near-next:board:v1')) localStorage.setItem('near-next:board:v1', JSON.stringify(config));
+    localStorage.setItem('near-next:map-access', 'https://api.protomaps.com/default');
     if (!localStorage.getItem('near-next:mode')) localStorage.setItem('near-next:mode', mode);
   }, { config: defaultConfig, mode });
 }

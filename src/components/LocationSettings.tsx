@@ -9,6 +9,7 @@ import type { BoardConfig, Catalog, GeocodeResponse, Provider } from '../lib/typ
 
 type Props = {
   config: BoardConfig; catalog: Catalog; providers: Provider[]; mode: 'demo' | 'live';
+  geocoding: boolean;
   draft: ReturnType<typeof useLocationDraft>;
   announce: (message: string, isError?: boolean) => void;
 };
@@ -44,7 +45,7 @@ export function CoordinateFields({ draft }: Pick<Props, 'draft'>) {
     </div>{!draft.valid && <p className="field-hint" role="status">Enter valid Chicago coordinates: latitude 41.60–42.10 and longitude −88.00 to −87.45.</p>}</details>;
 }
 
-export default function LocationSettings({ config, catalog, providers, mode, draft, announce }: Props) {
+export default function LocationSettings({ geocoding, config, catalog, providers, mode, draft, announce }: Props) {
   const [address, setAddress] = useState('');
   const [candidates, setCandidates] = useState<GeocodeResponse['candidates']>([]);
   const [searching, setSearching] = useState(false);
@@ -58,7 +59,7 @@ export default function LocationSettings({ config, catalog, providers, mode, dra
   }).length;
   async function searchAddress(event: FormEvent) {
     event.preventDefault();
-    if (!address.trim()) return;
+    if (!geocoding || mode !== 'live' || !address.trim()) return;
     requestRef.current?.abort(); if (deadlineRef.current) clearTimeout(deadlineRef.current);
     const controller = new AbortController(); requestRef.current = controller;
     const deadline = setTimeout(() => controller.abort(), 15_000); deadlineRef.current = deadline;
@@ -85,9 +86,9 @@ export default function LocationSettings({ config, catalog, providers, mode, dra
   return <div className="settings-stack location-settings">
     <div className="settings-intro"><h3>Drop a pin</h3><p>Pan and zoom to your corner, then click to place your pin. Apply when it looks right.</p></div>
     <div className="setup-map"><MobilityMap mode={mode} catalogVersion={catalog.version} origin={draft.origin} places={[]} interactive onOriginChange={origin => draft.setOrigin(origin)} focusKey={draft.focusKey} theme={config.preferences.theme} /></div>
-    <div className="location-alternatives"><LocateButton draft={draft} config={config} announce={announce} /><span>{draft.dirty ? 'Preview · not applied yet' : 'Your saved location'}</span></div>
+    <div className="location-alternatives"><LocateButton draft={draft} config={config} announce={announce} /><span>{draft.dirty ? 'Preview · not applied yet' : config.no_pin ? 'Choose a pin to enable distances' : 'Your saved location'}</span></div>
     <div className="location-name"><label className="stacked-label">Location name<input value={draft.name} maxLength={80} onChange={event => draft.setName(event.target.value)} placeholder="Your neighborhood or corner" /></label>{draft.name !== draft.suggestedName && draft.suggestedName !== 'My neighborhood' && <button className="text-button" onClick={() => draft.setName(draft.suggestedName)}>Use nearby name: {draft.suggestedName}</button>}</div>
-    <fieldset className="location-stops"><legend>Stops for this location</legend><p className="field-hint">Moving the pin selects nearby stops and stations by default. Nearby vehicle searches always follow your pin.</p>
+    <fieldset className="location-stops"><legend>Stops for this location</legend><p className="field-hint">Stop search runs on this device. If you have ride searches, applying a pin sends it with live updates. An open map requests tiles as you move.</p>
       {distantStops > 0 && <p className="location-distance-note">{distantStops} of your pinned stops {distantStops === 1 ? 'is' : 'are'} more than {formatDistance(2000, config.preferences.distance_unit)} from this pin.</p>}
       <div className="location-stop-choices">
         <label><input type="radio" name="location-stops" checked={!draft.replaceStops} onChange={() => draft.setReplaceStops(false)} /><span>Keep my pinned stops<small>{config.selections.length} stops · update their distances</small></span></label>
@@ -106,10 +107,10 @@ export default function LocationSettings({ config, catalog, providers, mode, dra
       {draft.replaceStops && draft.suggestions.length > 0 && draft.chosen.length === 0 && <p className="field-hint" role="status">Choose at least one stop or keep your current pins.</p>}
     </fieldset>
     <CoordinateFields draft={draft} />
-    <details className="location-details"><summary>Find an address</summary>
-      <form onSubmit={event => void searchAddress(event)} className="address-form"><label htmlFor="board-address">Find a Chicago address</label><div className="input-action"><span className="input-icon"><Search size={18} /></span><input id="board-address" value={address} onChange={event => setAddress(event.target.value)} placeholder="Street address, Chicago, IL" maxLength={200} /><button className="primary-button" type="submit" disabled={searching || !address.trim()}>{searching ? 'Searching…' : 'Find address'}</button></div><p className="field-hint">Searching sends the address you submit to Geocodio when connected. Enter an address only, without names or other personal details.</p></form>
+    {mode === 'live' && geocoding && <details className="location-details"><summary>Find an address</summary>
+      <form onSubmit={event => void searchAddress(event)} className="address-form"><label htmlFor="board-address">Find a Chicago address</label><div className="input-action"><span className="input-icon"><Search size={18} /></span><input id="board-address" value={address} onChange={event => setAddress(event.target.value)} placeholder="Street address, Chicago, IL" maxLength={200} /><button className="primary-button" type="submit" disabled={searching || !address.trim()}>{searching ? 'Searching…' : 'Find address'}</button></div><p className="field-hint">Find address sends your address through this server to Geocodio. Self-Serve may keep it for up to 45 days. Leave out names and unit numbers.</p></form>
       {candidates.length > 0 && <div className="address-candidates" aria-label="Address results">{candidates.map((candidate, index) => <button key={`${candidate.lat}-${candidate.lon}-${index}`} onClick={() => { draft.setOrigin(candidate, true); setCandidates([]); }}><MapPin size={17} /><span>{candidate.label}</span><ChevronRight size={17} /></button>)}</div>}
-    </details>
-    <p className="field-hint">Distances are straight-line estimates. Your pin and location name are saved only when you apply. Address searches are not saved.</p>
+    </details>}
+    <p className="field-hint">Distances are straight-line estimates. Your pin and location name are saved only when you apply.</p>
   </div>;
 }

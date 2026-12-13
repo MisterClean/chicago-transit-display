@@ -109,6 +109,7 @@ fn changed<T: Serialize>(
 }
 
 struct Update {
+    transit: Option<crate::metrics::Transit>,
     bytes: Vec<u8>,
     revisions: Vec<String>,
     after: u32,
@@ -120,6 +121,11 @@ fn encode(
     seq: u64,
     stream: bool,
 ) -> Result<Update, crate::schedule::Error> {
+    let transit = if stream && seq == 0 {
+        crate::metrics::classify(&board.cards)
+    } else {
+        None
+    };
     let mut revisions = Vec::with_capacity(board.cards.len() + 2);
     let metadata = changed(
         Metadata {
@@ -180,6 +186,7 @@ fn encode(
         serde_json::to_vec(&frame)?
     };
     Ok(Update {
+        transit,
         bytes,
         revisions,
         after,
@@ -220,8 +227,16 @@ pub(crate) async fn poll(
     {
         return crate::api::error(StatusCode::BAD_REQUEST, "Invalid board or revisions.");
     }
+    let initial = req.revisions.is_empty();
     match update(&state, req.query, req.revisions, 0, false).await {
-        Ok(packet) => ([(header::CONTENT_TYPE, "application/json")], packet.bytes).into_response(),
+        Ok(packet) => {
+            state.metrics.count(if initial {
+                crate::metrics::Count::InitialPoll
+            } else {
+                crate::metrics::Count::FollowupPoll
+            });
+            ([(header::CONTENT_TYPE, "application/json")], packet.bytes).into_response()
+        }
         Err(status) => crate::api::retry(status, "Board unavailable.", 2),
     }
 }
@@ -279,9 +294,11 @@ struct Lease {
 }
 
 impl Connections {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(metrics: &crate::metrics::Metrics) -> Self {
+        let limit = stream_capacity(file_budget());
+        metrics.set_stream_limit(limit);
         Self(Arc::new(Mutex::new(Counts {
-            limit: stream_capacity(file_budget()),
+            limit,
             ..Counts::default()
         })))
     }
@@ -372,6 +389,9 @@ async fn serve(mut socket: WebSocket, state: AppState) {
     if query.validate().is_err() {
         return;
     }
+    let started = Instant::now();
+    state.metrics.count(crate::metrics::Count::Subscription);
+    let mut _open = None;
     drop(input);
     let cta = query
         .selections
@@ -393,12 +413,21 @@ async fn serve(mut socket: WebSocket, state: AppState) {
     loop {
         let feeds = *rx.borrow_and_update();
         let Ok(packet) = update(&state, query.clone(), old, seq, true).await else {
+            if seq == 0 {
+                state.metrics.failed_start();
+            }
             return;
         };
         old = packet.revisions;
         if !packet.bytes.is_empty() {
             if !send(&mut socket, Message::Binary(packet.bytes.into())).await {
+                if seq == 0 {
+                    state.metrics.failed_start();
+                }
                 return;
+            }
+            if seq == 0 {
+                _open = Some(state.metrics.opened(started.elapsed(), packet.transit));
             }
             seq += 1;
         }
@@ -484,7 +513,7 @@ mod tests {
 
     #[test]
     fn per_address_slots_return_on_drop() {
-        let group = Connections::new();
+        let group = Connections::new(&Default::default());
         let ip = "127.0.0.1".parse().unwrap();
         let leases: Vec<_> = (0..128).map(|_| group.reserve(ip).unwrap()).collect();
         assert!(group.reserve(ip).is_none());

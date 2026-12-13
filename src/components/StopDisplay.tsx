@@ -44,7 +44,7 @@ export default function StopDisplay(props: Props) {
   const operator = card.provider_id === 'metra' ? 'Metra' : card.provider_id === 'divvy' ? 'Divvy' : 'CTA';
   const singleLine = card.place?.routes.length === 1 ? card.place.routes[0] : undefined;
   const route = multipleLines ? operator : groups[0]?.route ?? selection?.route ?? singleLine ?? operator;
-  const distance = card.place && formatDistance(distanceMeters(config.origin, card.place), config.preferences.distance_unit);
+  const distance = !config.no_pin && card.place && formatDistance(distanceMeters(config.origin, card.place), config.preferences.distance_unit);
   const title = (heading: boolean) => <div className="stop-copy">
     {heading ? <h3 title={card.title}>{label}</h3> : <span className="repeat-name">{label}</span>}
     {panels && noEstimate}

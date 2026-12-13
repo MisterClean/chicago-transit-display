@@ -191,6 +191,7 @@ pub(crate) async fn collect(state: AppState, key: String) {
         match crate::quota::reserve(state.data_dir.clone(), "cta_positions", limit, spacing).await {
             Ok(0) => {}
             Ok(wait) => {
+                state.metrics.count(crate::metrics::Count::QuotaWait);
                 tokio::time::sleep(Duration::from_secs(wait)).await;
                 continue;
             }
@@ -221,7 +222,7 @@ pub(crate) async fn collect(state: AppState, key: String) {
             }
             Err(error) => {
                 failures = failures.saturating_add(1);
-                eprintln!("cta_position_feed_unavailable: {}", error.message);
+                state.metrics.count(crate::metrics::Count::ProviderError);
                 Duration::from_secs(
                     error
                         .retry_after_s

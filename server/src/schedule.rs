@@ -170,6 +170,11 @@ impl Feed {
             recent: Default::default(),
         })
     }
+    pub(crate) fn prune(&self, now: DateTime<Utc>) {
+        if let Ok(mut cache) = self.recent.lock() {
+            cache.retain(|_, v| v.usable(now));
+        }
+    }
     pub fn covers(&self, now: DateTime<Utc>) -> bool {
         now >= service_start(self.info.coverage_start) && now < self.info.valid_until
     }

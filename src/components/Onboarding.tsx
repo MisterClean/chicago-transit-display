@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { ArrowRight, Bike, Bus, MapPin, TrainFront, TramFront } from 'lucide-react';
+import { useMapAccess } from '../lib/mapAccess';
+import { withoutPin } from '../lib/config';
 import { sharedMobility } from '../lib/features';
 import { selectionsForPlaces } from '../lib/location';
 import type { useBoard } from '../lib/useBoard';
@@ -11,19 +13,26 @@ import './Onboarding.css';
 type Props = Pick<ReturnType<typeof useBoard>, 'config' | 'catalog' | 'providers' | 'mode' | 'setMode' | 'createBoard' | 'online' | 'refresh' | 'error' | 'loading'>;
 
 export default function Onboarding({ config, catalog, providers, mode, setMode, createBoard, online, refresh, error, loading }: Props) {
+  const mapAllowed = useMapAccess();
   const draft = useLocationDraft(config, catalog);
+  const [rides, setRides] = useState(false);
+  const [byName, setByName] = useState(false);
+  const [search, setSearch] = useState('');
   const [notice, setNotice] = useState('');
   const { nearby, suggestions, suggestedName, origin, valid } = draft;
   // A temporarily unavailable provider may recover. Only omit Divvy when
   // this build or the server has explicitly left it disconnected.
   const divvy = sharedMobility && !providers.some(provider => provider.id === 'divvy'
     && (provider.connection_state === 'disabled' || provider.connection_state === 'pending'));
+  const matches = byName && search.trim() ? nearby.places.filter(place =>
+    (divvy || place.kind !== 'shared_station') && place.name.toLowerCase().includes(search.trim().toLowerCase())
+  ).slice(0, 20) : [];
   const stops = suggestions.filter(place => divvy || place.kind !== 'shared_station');
   const services = [
     { name: 'CTA bus', icon: Bus, available: stops.some(place => place.kind === 'bus_stop') },
     { name: '‘L’ train', icon: TramFront, available: stops.some(place => place.kind === 'rail_station') },
     { name: 'Metra', icon: TrainFront, available: stops.some(place => place.kind === 'metra_station') },
-    { name: 'Divvy', icon: Bike, available: divvy },
+    { name: 'Divvy', icon: Bike, available: divvy && (rides || stops.some(place => place.kind === 'shared_station')) },
   ].filter(item => item.available);
   const offline = mode === 'live' && !online;
   const failed = offline || nearby.failed || (!catalog.version && Boolean(error) && !loading);
@@ -34,27 +43,38 @@ export default function Onboarding({ config, catalog, providers, mode, setMode, 
     if (!ready) return;
     createBoard({
       ...config, origin, label: suggestedName,
+      preferences: { ...config.preferences, show_map: mapAllowed },
       selections: selectionsForPlaces(stops),
-      vehicle_rules: divvy ? config.vehicle_rules : [],
+      vehicle_rules: divvy && rides ? config.vehicle_rules : [],
     });
     requestAnimationFrame(() => document.getElementById('mobility-board')?.focus());
   }
 
-  return <main className="onboarding">
+  return <main className={byName ? 'onboarding by-name' : 'onboarding'}>
     <header className="welcome">
       <div className="welcome-brand"><img src="/favicon.svg" alt="" width="36" height="36" />Chicago transit display</div>
       <h1>Where’s your display?</h1>
-      <p>Drag the map or click to move the pin. We’ll show {divvy ? 'departures and rides' : 'departures'} nearby.</p>
+      <p>We find stops on this device. Use GPS or type coordinates. An open map follows your pin.</p>
+      <button className="text-button" onClick={() => setByName(!byName)}>{byName ? 'Choose a pin instead' : 'Search by stop name without a pin'}</button>
     </header>
 
-    <div className="welcome-map">
+    {!byName && <div className="welcome-map">
       <MobilityMap origin={origin} places={[]} interactive centerPin catalogVersion={catalog.version}
         mode={mode} focusKey={draft.focusKey} theme={config.preferences.theme}
         onOriginChange={point => { setNotice(''); draft.setOrigin(point); }} />
       <LocateButton draft={draft} config={config} announce={setNotice} />
-    </div>
+    </div>}
 
     <section className="welcome-selection" aria-label="Display location">
+      {byName ? <>
+        <label className="stacked-label">Stop or station name<input type="search" value={search} onChange={event => setSearch(event.target.value)} /></label>
+        <p className="welcome-note">Select a stop to start a board. Live updates send selected stops to the server. You can add more in Customize.</p>
+        {failed ? <button className="text-button" onClick={nearby.failed ? nearby.retry : refresh}>Try again</button> : checking ? <p role="status">Loading stops…</p> :
+          search.trim() && !matches.length ? <p role="status">No matching stops</p> : matches.map(place =>
+            <button key={place.id} className="text-button" onClick={() => createBoard(withoutPin({
+              ...config, label: place.name.slice(0, 80), selections: selectionsForPlaces([place]),
+            }))}>{place.name} · {place.direction || place.kind.replaceAll('_', ' ')} {place.routes.join(', ')}</button>)}
+      </> : <>
       <div className="welcome-pin" aria-live="polite" aria-atomic="true">
         <MapPin aria-hidden="true" size={24} />
         <div>
@@ -74,8 +94,11 @@ export default function Onboarding({ config, catalog, providers, mode, setMode, 
             <li key={name}><Icon aria-hidden="true" size={18} />{name}</li>)}</ul>}
         {mode === 'demo' && <p>Demo data · <button className="text-button" onClick={() => setMode('live')}>Use live data</button></p>}
       </div>
+      {divvy && <label className="privacy-choice"><input type="checkbox" checked={rides} onChange={event => setRides(event.target.checked)} />Find nearby e-bikes and scooters. Send my pin to the server with live updates.</label>}
       <button className="create-display" disabled={!ready} onClick={confirm}>Create display <ArrowRight size={20} /></button>
-      <p className="welcome-note">You can change your pin and feeds in Customize.</p>
+      <p className="welcome-note">Live updates send selected stops to the server. This browser saves your board.</p>
+      </>}
+      <p className="welcome-note"><a href="/privacy.html" target="_blank" rel="noreferrer">Privacy</a></p>
     </section>
   </main>;
 }

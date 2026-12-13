@@ -148,6 +148,15 @@ pub fn snapshot(
     schedule: Option<&Feed>,
     now: DateTime<Utc>,
 ) -> Result<CtaSnapshot, FeedError> {
+    measured_snapshot(bytes, schedule, now, &crate::metrics::Metrics::default())
+}
+
+fn measured_snapshot(
+    bytes: &[u8],
+    schedule: Option<&Feed>,
+    now: DateTime<Utc>,
+    metrics: &crate::metrics::Metrics,
+) -> Result<CtaSnapshot, FeedError> {
     let (header, entities) = envelope(bytes)?;
     let observed = observation_time(header.timestamp, now).ok_or_else(FeedError::invalid)?;
     if header.version != "2.0"
@@ -344,10 +353,7 @@ pub fn snapshot(
         for events in stops.values_mut() {
             events.sort_by(|a, b| (a.time.instant(), &a.id).cmp(&(b.time.instant(), &b.id)));
         }
-        eprintln!(
-            "cta_snapshot events={accepted} unmapped={unmatched} missing_time={missing_times} ambiguous={ambiguous} unsupported={unsupported} source_age_s={}",
-            (now - observed).num_seconds()
-        );
+        metrics.snapshot(accepted, unmatched, missing_times, ambiguous, unsupported);
         Ok(CtaSnapshot {
             freshness: Freshness::new(now, Some(observed), 90, 180),
             rail_mapped: schedule.is_some(),
@@ -385,6 +391,7 @@ pub(crate) async fn collect(state: AppState, key: String) {
         match reserve {
             Ok(0) => {}
             Ok(wait) => {
+                state.metrics.count(crate::metrics::Count::QuotaWait);
                 tokio::time::sleep(Duration::from_secs(wait)).await;
                 continue;
             }
@@ -406,8 +413,9 @@ pub(crate) async fn collect(state: AppState, key: String) {
         let result = match transport::bytes(&state.client, url.clone(), 8_000_000).await {
             Ok(bytes) => {
                 let schedule = edition.clone();
+                let metrics = state.metrics.clone();
                 tokio::task::spawn_blocking(move || {
-                    snapshot(&bytes, schedule.as_deref(), Utc::now())
+                    measured_snapshot(&bytes, schedule.as_deref(), Utc::now(), &metrics)
                 })
                 .await
                 .unwrap_or_else(|_| Err(FeedError::invalid()))
@@ -438,6 +446,7 @@ pub(crate) async fn collect(state: AppState, key: String) {
                     REFRESH_INTERVAL
                 }
                 Err(e) => {
+                    state.metrics.count(crate::metrics::Count::ProviderError);
                     for id in PROVIDERS {
                         cache.failed.insert(id, e.message);
                     }

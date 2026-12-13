@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Privacy · Chicago transit display</title>
+  <style>
+    body { margin: 0 auto; padding: 2rem 1.25rem 4rem; max-width: 42rem; font: 1.05rem/1.6 system-ui,sans-serif; color: #172332; background: #fafbfc; }
+    h1, h2 { line-height: 1.2; letter-spacing: -.025em; }
+    h2 { font-size: 1.35rem; margin-top: 2rem; }
+    a { color: #154e92; }
+  </style>
+</head>
+<body>
+<main>
+  <a href="/">Chicago transit display</a>
+  <h1>Privacy and your choices</h1>
+  <p>Effective December 12, 2026</p>
+  <p>You can set up a board by stop name without giving a location. Stop search and matching nearby stops run in this browser. The app has no accounts, ad pixels, session recording or visitor profiles. It does not sell data or use it for targeted ads. These practices apply whether or not you send Global Privacy Control or Do Not Track signals.</p>
+  <h2>What leaves your device</h2>
+  <p>Live boards send selected stops, card IDs, filters, limits and update information to this server. These choices may suggest your location. Leave personal details out of filters. The server downloads shared transit feeds to answer requests. Your display name stays in the browser unless you export settings.</p>
+  <p><strong>Location.</strong> Use my location asks your browser for a single position. Your device and browser may use their own location services. An open map can reveal the area around a new pin. Enabling nearby e-bike or scooter searches sends the precise pin to the board server on live subscriptions and polls. Existing boards keep saved ride searches. Remove all nearby ride searches under Customize → Connections to stop sending the pin. Close the tab to disconnect.</p>
+  <p><strong>Maps.</strong> Loading a map requests the visible area from the board server and, if configured, Protomaps or the displayed style host and its tile and font providers. They can see your IP and infer the area in view, including in Demo. You can remember map access in this browser. To withdraw it, open Customize → Display and stop map requests. Close other open tabs too. See <a href="https://protomaps.com/legal" rel="noreferrer">Protomaps policies</a>.</p>
+  <p><strong>Address search.</strong> When available, choosing Find address sends the submitted text through this server to Geocodio. Leave out names and unit numbers. The app does not save an address history. Geocodio Self-Serve can retain a query for up to 45 days. Its <a href="https://www.geocod.io/data-retention-policy" rel="noreferrer">retention policy</a> explains differences by plan.</p>
+  <h2>Settings and copies</h2>
+  <p>Settings, including any pin, persist in local storage until replaced or cleared. Use Customize → Save &amp; share → Reset this device and confirm, or clear site data in the browser to also remove offline app files. Manage location permission in your browser. Delete backups and browser history separately.</p>
+  <p>New display links include stops, routes, mode and display options. They omit your label and typed destination. If you include a precise pin, anyone with the link can read it and any ride settings. Older links may include a pin. JSON backups include your label, filters and any pin. Links and files can be copied and cannot be recalled.</p>
+  <h2>Operations and retention</h2>
+  <p>The server holds live queries while connected and briefly caches timetable results. It uses IP addresses in memory for connection and request limits. A local ledger stores provider names and request times for quota enforcement. Entries older than a day are removed during reservations and daily cleanup while running.</p>
+  <p>The app counts activity, errors, response times and feed quality in memory. It logs service incidents and recoveries. A host can enable daily totals. These records contain no pins, selections, addresses, IPs or visitor IDs. Small totals may reflect a single display.</p>
+  <p>Hosting and network providers such as Railway and Cloudflare can process IPs, timestamps, paths, browser information and security events to deliver and protect the site. Their log access, backups and retention depend on the operator’s plan and settings. Local reset does not delete those records. See <a href="https://docs.railway.com/observability/logs" rel="noreferrer">Railway logging</a> and <a href="https://www.cloudflare.com/privacypolicy/" rel="noreferrer">Cloudflare privacy</a>.</p>
+  <h2>Questions or requests</h2>
+  <p>For access, correction, deletion or hosting details, contact the person or organization that provided this display or link. Identify the site and approximate date. Do not send a precise location, display link or settings file. Updates to this notice will appear here with a new effective date.</p>
+</main>
+</body>
+</html>

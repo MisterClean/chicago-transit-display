@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDemoBoard, demoCatalog, defaultConfig } from '../src/lib/demo';
 import { toBoardQuery, useBoard } from '../src/lib/useBoard';
+import { setMapAccess } from '../src/lib/mapAccess';
 import { config } from './fixtures';
 
 type HookState = ReturnType<typeof useBoard>;
@@ -33,6 +34,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  setMapAccess(false);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -47,6 +49,25 @@ describe('board requests and recovery', () => {
     expect(fixed).not.toHaveProperty('preferences');
     expect(fixed).not.toHaveProperty('origin');
     expect(toBoardQuery(original).origin).toEqual(original.origin);
+  });
+
+  it('holds a legacy link for review before making requests or overwriting a saved board', async () => {
+    const previous = localStorage.getItem('near-next:board:v1');
+    localStorage.setItem('near-next:mode', 'demo');
+    const text = btoa(JSON.stringify(config())).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    history.replaceState(null, '', '/display#v1=' + text + '&mode=live');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    await act(async () => root.render(<Harness />));
+    expect(current.pending?.origin).toEqual(config().origin);
+    expect(current.linkMode).toBe('live');
+    expect(localStorage.getItem('near-next:board:v1')).toBe(previous);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await act(async () => current.reviewLink());
+    expect(current.mode).toBe('demo');
+    expect(current.config).toEqual(defaultConfig);
+    expect(location.hash).toBe('');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('loads the picker catalog without saving or subscribing to the example location', async () => {
@@ -136,11 +157,13 @@ describe('board requests and recovery', () => {
       return respond(createDemoBoard(defaultConfig));
     }));
     await act(async () => root.render(<Harness />));
-    expect(requests[0]).toHaveProperty('include_positions', true);
-    expect(requests[0]).not.toHaveProperty('origin');
+    expect(requests[0]).not.toHaveProperty('include_positions');
+    await act(async () => setMapAccess(true));
+    expect(requests[1]).toHaveProperty('include_positions', true);
+    expect(requests[1]).not.toHaveProperty('origin');
     await act(async () => current.setConfig(previous => ({ ...previous, preferences: { ...previous.preferences, show_map: false } })));
-    expect(requests).toHaveLength(2);
-    expect(requests[1]).not.toHaveProperty('include_positions');
+    expect(requests).toHaveLength(3);
+    expect(requests[2]).not.toHaveProperty('include_positions');
   });
 
   it('keeps successful snapshots stale after failure and does not refetch for presentation changes', async () => {

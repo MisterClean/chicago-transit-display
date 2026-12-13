@@ -21,5 +21,5 @@ export type GeocodeResponse = { candidates: (Origin & { label: string })[]; mess
 export const displayViews = ['board', 'panels', 'timeline'] as const;
 export type DisplayView = typeof displayViews[number];
 export type DistanceUnit = 'imperial' | 'metric';
-export type BoardConfig = { version: 1; label: string; origin: Origin; selections: Selection[]; vehicle_rules: VehicleRule[]; preferences: { distance_unit?: DistanceUnit; view?: DisplayView; theme: 'dark' | 'light'; time_format: '12h' | '24h'; show_map: boolean; show_alerts: boolean; text_scale: number; orientation: 'auto' | 'landscape' | 'portrait' } };
+export type BoardConfig = { version: 1; no_pin?: boolean; label: string; origin: Origin; selections: Selection[]; vehicle_rules: VehicleRule[]; preferences: { distance_unit?: DistanceUnit; view?: DisplayView; theme: 'dark' | 'light'; time_format: '12h' | '24h'; show_map: boolean; show_alerts: boolean; text_scale: number; orientation: 'auto' | 'landscape' | 'portrait' } };
 export type DataMode = 'demo' | 'live';

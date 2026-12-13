@@ -234,7 +234,7 @@ pub async fn run(state: AppState, dir: PathBuf) -> Result<(), Error> {
         for op in Operator::ALL {
             let result = check(&state, &client, &dir, op).await;
             if result.is_err() {
-                eprintln!("schedule_refresh_failed operator={}", op.name());
+                state.metrics.count(crate::metrics::Count::ImportFailure);
             }
             state.cache.write().await.imports.insert(
                 op,

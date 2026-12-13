@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { createDemoBoard, defaultConfig, demoCatalog } from '../../src/lib/demo';
-import type { BoardConfig, BoardQuery, Origin } from '../../src/lib/types';
+import type { BoardConfig, BoardQuery } from '../../src/lib/types';
 
 const style = { version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#e7edf1' } }] };
 const storedBoard = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('near-next:board:v1') ?? 'null') as BoardConfig | null);
@@ -32,6 +32,7 @@ test('click and drag preview a new pin and only confirmation saves an unfiltered
   await expect(page.getByRole('heading', { name: 'Where’s your display?' })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   const map = page.locator('.welcome-map');
+  await map.getByRole('button', { name: 'Load map' }).click();
   await expect(map.getByRole('img', { name: 'Board location' })).toBeVisible();
   await page.getByText('Enter coordinates').click();
   const longitude = page.getByLabel('Longitude');
@@ -49,6 +50,9 @@ test('click and drag preview a new pin and only confirmation saves an unfiltered
   expect(await storedBoard(page)).toBeNull();
   expect(queries).toHaveLength(0);
   await expect(page.getByRole('list', { name: 'Included feeds' }).getByRole('listitem')).toHaveCount(4);
+  const rides = page.getByRole('checkbox', { name: /Find nearby e-bikes/ });
+  await expect(rides).not.toBeChecked();
+  await rides.check();
   await page.getByRole('button', { name: 'Create display' }).click();
   await expect(page.getByLabel('Data mode')).toHaveValue('live');
   const saved = (await storedBoard(page))!;
@@ -67,10 +71,9 @@ test('a narrow screen can retry a failed search, move away from empty results an
   await page.setViewportSize({ width: 320, height: 740 });
   await page.route('**/api/v1/capabilities', route => route.fulfill({ json: { ...capabilities, delivery: 1 } }));
   let fail = true;
-  await page.route('**/api/v1/nearby', route => {
-    const { origin } = route.request().postDataJSON() as { origin: Origin };
+  await page.route('**/api/v1/catalog', route => {
     if (fail) return route.fulfill({ status: 503 });
-    const places = origin.lat < 41.9 ? [] : [{ ...demoCatalog.places[0], ...origin, name: 'New station' }];
+    const places = [{ ...demoCatalog.places[0], ...defaultConfig.origin, lat: 41.94, name: 'New station' }];
     return route.fulfill({ json: { ...demoCatalog, places, total: places.length } });
   });
   await page.route('**/api/v1/routes', route => route.abort());
@@ -124,6 +127,7 @@ test('GPS previews a pin, and a host without Divvy creates a transit-only board'
   const board = (await storedBoard(page))!;
   expect(board.origin).toEqual({ lat: 41.891, lon: -87.635 });
   expect(board.vehicle_rules).toEqual([]);
+  expect(board.preferences.show_map).toBe(false);
   expect(board.selections.some(place => place.place_id.startsWith('divvy:'))).toBe(false);
 });
 
@@ -131,6 +135,7 @@ test('missing backend and map still allow an explicit demo, with no automatic sa
   await page.route('https://api.protomaps.com/**', route => route.abort());
   await page.route('**/api/v1/**', route => route.fulfill({ status: 503 }));
   await page.goto('/');
+  await page.getByRole('button', { name: 'Load map' }).click();
   await expect(page.getByText('Map unavailable')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Create display' })).toBeDisabled();
   expect(await storedBoard(page)).toBeNull();
@@ -138,4 +143,70 @@ test('missing backend and map still allow an explicit demo, with no automatic sa
   await page.getByRole('button', { name: 'Create display' }).click();
   await expect(page.getByLabel('Data mode')).toHaveValue('demo');
   await expect(page.locator('.arrival-time').first()).toBeVisible();
+});
+
+test('search and draft coordinates stay local and a board can start without a pin or map', async ({ page }) => {
+  const requests: string[] = [];
+  await page.route('**/api/v1/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    requests.push(path);
+    if (path.endsWith('/capabilities')) return route.fulfill({ json: { ...capabilities, delivery: 1 } });
+    if (path.endsWith('/catalog')) return route.fulfill({ path: 'server/data/catalog.json' });
+    return route.abort();
+  });
+  const frames: BoardQuery[] = [];
+  await page.routeWebSocket('**/api/v1/board/stream', socket => {
+    socket.onMessage(text => { frames.push(JSON.parse(text.toString())); });
+  });
+  let maps = 0;
+  await page.route('https://api.protomaps.com/**', route => { maps++; return route.abort(); });
+  await page.goto('/');
+  await page.getByText('Enter coordinates', { exact: true }).click();
+  await page.getByLabel('Latitude').fill('41.901234');
+  await page.getByRole('button', { name: /Search by stop name/ }).click();
+  const input = page.getByLabel('Stop or station name');
+  await input.fill('private search fixture');
+  await expect(page.getByText('No matching stops')).toBeVisible();
+  await input.fill('Clark/Lake');
+  await page.getByRole('button', { name: /Clark\/Lake/ }).first().click();
+  await expect.poll(() => frames.length).toBe(1);
+  expect(frames[0]).not.toHaveProperty('origin');
+  expect(frames[0]).not.toHaveProperty('include_positions');
+  expect(frames[0].vehicle_rules).toEqual([]);
+  expect((await storedBoard(page))!).not.toHaveProperty('origin');
+  await page.getByRole('button', { name: 'Customize', exact: true }).click();
+  await page.getByRole('button', { name: 'Find stops', exact: true }).click();
+  await page.getByLabel('Search stops and stations').fill('another synthetic search');
+  await expect(page.getByText('No stops in this search.')).toBeVisible();
+  await page.getByRole('tab', { name: 'Location', exact: true }).click();
+  await expect(page.getByText('Find an address')).toHaveCount(0);
+  expect(requests.filter(path => !['/api/v1/catalog', '/api/v1/capabilities'].includes(path))).toEqual([]);
+  expect(maps).toBe(0);
+  expect(frames).toHaveLength(1);
+});
+
+test('remembered map access is revocable and reset clears this board only', async ({ page }) => {
+  await page.route('**/api/v1/**', route => route.fulfill({ status: 503 }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Try the River North demo' }).click();
+  await page.getByLabel('Remember on this device').check();
+  await page.getByRole('button', { name: 'Load map' }).click();
+  await page.getByRole('button', { name: 'Create display' }).click();
+  await expect(page.locator('.mobility-map-canvas')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.mobility-map-canvas')).toBeVisible();
+  await page.getByRole('button', { name: 'Customize', exact: true }).click();
+  await page.getByRole('tab', { name: 'Display', exact: true }).click();
+  await page.getByRole('button', { name: /Stop map requests/ }).click();
+  await expect(page.locator('.mobility-map-canvas')).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Load map' })).toBeVisible();
+  await page.evaluate(() => localStorage.setItem('unrelated-setting', 'keep'));
+  await page.getByRole('button', { name: 'Customize', exact: true }).click();
+  await page.getByRole('tab', { name: 'Save & share' }).click();
+  await page.getByRole('button', { name: 'Reset this device' }).click();
+  await page.getByRole('button', { name: 'Confirm reset' }).click();
+  await expect(page.getByRole('heading', { name: 'Where’s your display?' })).toBeVisible();
+  expect(await storedBoard(page)).toBeNull();
+  expect(await page.evaluate(() => localStorage.getItem('unrelated-setting'))).toBe('keep');
 });

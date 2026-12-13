@@ -64,7 +64,7 @@ export default function DisplayControls({ config, setConfig, board, mode, setMod
       })}
     </div>
     <div className="display-actions">
-      <button onClick={() => update({ show_map: !show_map })} aria-pressed={show_map} aria-label="Map" title="Toggle neighborhood map"><Map /><span>Map</span></button>
+      <button disabled={config.no_pin} onClick={() => update({ show_map: !show_map })} aria-pressed={show_map} aria-label="Map" title="Toggle neighborhood map"><Map /><span>Map</span></button>
       <button onClick={onSetup} aria-label="Customize" title="Customize"><Settings2 /><span>Customize</span></button>
       <button onClick={onDisplay} aria-label={kiosk ? 'Exit display' : 'Display mode'} title={kiosk ? 'Exit display' : 'Display mode'}>
         {kiosk ? <Minimize /> : <Maximize />}

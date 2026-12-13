@@ -43,6 +43,11 @@ test('out-of-area GPS explains the limit and preserves the saved Chicago entranc
 
 test('ambiguous address search requires candidate and entrance confirmation without saving address text', async ({ page }) => {
   let submitted: unknown;
+  await page.route('**/api/v1/capabilities', route => route.fulfill({ json: {
+    schema_version: 1, catalog_version: demoCatalog.version, providers: [], geocoding: true, limits: { max_cards: 12, max_radius_m: 2000 },
+  } }));
+  await page.route('**/api/v1/catalog', route => route.fulfill({ json: demoCatalog }));
+  await page.route('**/api/v1/board/query', route => route.fulfill({ json: createDemoBoard(defaultConfig) }));
   await page.route('**/api/v1/geocode', async route => {
     submitted = route.request().postDataJSON();
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ candidates: [
@@ -53,6 +58,10 @@ test('ambiguous address search requires candidate and entrance confirmation with
   await page.goto('/');
   const original = await page.evaluate(() => JSON.parse(localStorage.getItem('near-next:board:v1')!).origin);
   await page.getByRole('button', { name: 'Customize', exact: true }).click();
+  await page.getByRole('tab', { name: 'Location', exact: true }).click();
+  await expect(page.getByText('Find an address', { exact: true })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Display', exact: true }).click();
+  await page.getByRole('button', { name: 'Live', exact: true }).click();
   await page.getByRole('tab', { name: 'Location', exact: true }).click();
   await page.getByText('Find an address', { exact: true }).click();
   await page.getByLabel('Find a Chicago address').fill('Private submitted address');

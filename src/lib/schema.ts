@@ -7,11 +7,14 @@ const label = z.string().max(200);
 const filter = z.string().trim().min(1).max(120).refine(value => new TextEncoder().encode(value).length <= 120 && !/[\u0000-\u001f\u007f-\u009f]/.test(value), 'Route and destination must fit 120 bytes and contain no control characters.');
 const limit = z.number().int().min(1).max(5);
 export const configSchema = z.object({
-  version: z.literal(1), label: z.string().max(80), origin: originSchema,
+  version: z.literal(1), no_pin: z.boolean().optional(), label: z.string().max(80), origin: originSchema,
   selections: z.array(z.object({ id, place_id: id, route: filter.optional(), destination: filter.optional(), limit })).max(12),
   vehicle_rules: z.array(z.object({ id, provider_id: z.literal('divvy'), type: z.enum(['electric', 'scooter']), radius_m: z.number().int().min(100).max(2000), limit })).max(3),
   preferences: z.object({ distance_unit: z.enum(['imperial', 'metric']).optional(), view: z.enum(displayViews).optional(), theme: z.enum(['dark', 'light']), time_format: z.enum(['12h', '24h']), show_map: z.boolean(), show_alerts: z.boolean(), text_scale: z.number().min(0.85).max(1.5), orientation: z.enum(['auto', 'landscape', 'portrait']) }),
 }).superRefine((value, ctx) => {
+  if (value.no_pin && (value.vehicle_rules.length || value.preferences.show_map)) {
+    ctx.addIssue({ code: 'custom', message: 'Choose a pin before enabling the map or nearby rides.' });
+  }
   const ids = [...value.selections, ...value.vehicle_rules].map(item => item.id);
   if (ids.length > 12) ctx.addIssue({ code: 'custom', message: 'A board can contain at most 12 cards.' });
   if (new Set(ids).size !== ids.length) ctx.addIssue({ code: 'custom', message: 'Card IDs must be unique.' });

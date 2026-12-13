@@ -20,7 +20,7 @@ docker run --rm -p 127.0.0.1:8080:8080 \
   -v chicago-display-data:/data chicago-display
 ```
 
-Open [127.0.0.1:8080](http://127.0.0.1:8080) in a browser. On your first visit, drag the map under the pin or click a location. Check the nearby feeds and choose **Create display**. You can also use your device location or enter coordinates. New boards start in **Live** mode with a light theme, the map, service notices and all available nearby feeds. Your browser saves the pin when you confirm. Saved boards and display links open directly.
+Open [127.0.0.1:8080](http://127.0.0.1:8080) in a browser. On your first visit, search by stop name without a pin, or use **Load map**, GPS or coordinates to choose a pin. Check the nearby feeds and choose **Create display**. Nearby e-bike and scooter searches are optional. New boards start in **Live** mode. Saved boards open directly. Links and backups ask for review before replacing your board.
 
 Once the timetables finish importing, look for **Scheduled** beside each destination. The Docker volume keeps the timetables between runs.
 
@@ -46,7 +46,7 @@ The bottom bar switches views while keeping your pins. **Timeline** shows gaps o
 | [![Board view with a row per destination and columns for Next and Then.](docs/board.png)](docs/board.png) | [![Panels view with four color-coded station signs and both directions grouped under each train station.](docs/panels.png)](docs/panels.png) |
 | Scan **Next** and **Then** for each destination. | Group every destination under its stop. |
 
-Select **Map** alongside any view. A [configured basemap](#live-data-and-maps) adds street detail to the route map. Tap a square stop sign for departures or a round CTA vehicle marker for its distance and report age. **Fit all stops** includes pins from every page.
+With a pin set, select **Map** alongside any view. Choose **Load map** to allow requests and **Remember on this device** for an unattended display. A [configured basemap](#live-data-and-maps) adds street detail to the route map. Tap a square stop sign for departures or a round CTA vehicle marker for its distance and report age. **Fit all stops** includes pins from every page.
 
 On hosts with **Divvy** enabled, use **Connections → Divvy** to pin a dock or search for nearby e-bikes and scooters. The first dock and up to two searches stay visible while transit pages rotate. A dash means the count is unknown. Zero means none were available. **Last known** marks an older report.
 
@@ -56,8 +56,8 @@ Choose a theme, text size, and orientation under **Customize → Display**. Clos
 
 Settings save in this browser. To move a board, open **Customize → Save & share**.
 
-- **Copy display link** includes coordinates, stops, preferences, and data mode. It omits your label and opens an independent copy on any device that can reach the same host. Later edits don’t sync.
-- **Export settings** saves a JSON backup including your label. Importing replaces the current settings. Use this to move between local installations, since a `127.0.0.1` link always points to the device opening it.
+- **Copy display link** shares stops, routes, display options and mode. It omits your label and typed destinations. Including your precise pin and ride settings requires a separate choice. Anyone with the link can decode it. Recipients review an independent copy with the map and ride requests off by default.
+- **Export settings** saves a JSON backup including your label, filters and any pin. Review it before replacing your settings. Reset this device erases the saved board, mode and map permission. Use this to move between local installations, since a `127.0.0.1` link always points to the device opening it.
 
 ## Read the board
 
@@ -97,13 +97,15 @@ Leave `BIND_ADDR` unset in Docker so the container listens on its published port
 
 ### Location privacy
 
-A fixed-stop subscription sends stop IDs and filters without the pin. Nearby stop searches and ride requests send coordinates to the board server. The map provider sees the area in view and your IP address. Geocodio receives only addresses you submit. Anyone with a display link or export can read its coordinates.
+Stop lookup and GPS previews use a public directory in the browser. Live boards send selected stops and filters. Only nearby ride searches require the pin on subscriptions and polls. Remove them under **Connections → Pinned & order** to stop. After you allow maps, tile hosts can infer the area in view, including while editing. Revoke access in **Customize → Display**. Address search is hidden unless the live server enables Geocodio.
+
+Read the [privacy notice](public/privacy.html) and [monitoring and privacy audit](docs/privacy-and-analytics.md). The Rust process reports fixed service incident codes. Optional daily aggregate output defaults off. Before public hosting, add the operator’s direct contact details to the notice and verify hosting, backups and provider retention.
 
 ## How it works
 
 One [Rust/Axum service](server/src/api.rs) hosts the [React app](src/App.tsx) and its API. Each browser saves its own settings without an account. All displays share the same provider feeds.
 
-1. The editor [searches the catalog](server/src/nearby.rs) by distance. The board loads only pinned places. MapLibre requests visible route tiles that [the Rust build](server/build.rs) generates from smoothed GTFS shapes during the Docker build.
+1. The editor [loads the public catalog](src/lib/useNearby.ts) for local filtering. The streaming board loads only pinned places. MapLibre requests visible route tiles that [the Rust build](server/build.rs) generates from smoothed GTFS shapes during the Docker build.
 2. The [board service](server/src/service.rs) applies each pin’s filters to [SQLite timetables](server/src/schedule.rs) or [CTA predictions](server/src/gtfs_realtime.rs). One feed can fail while the other cards keep updating.
 3. A visible Live tab [subscribes](src/lib/useBoard.ts) over one same-origin WebSocket. It receives a compressed snapshot, then only changed sections. Hidden tabs disconnect and start fresh on return. If streaming fails, the browser [switches to incremental HTTP updates](docs/board-delivery.md).
 4. The browser counts down from the server’s clock and removes expired readings even during a disconnect. The production [service worker](scripts/build-sw.mjs) can reopen the interface offline. Live responses and map tiles stay out of that cache.
@@ -125,7 +127,7 @@ Use **Node.js 22.12+** (CI uses 24) and **Rust 1.94+**. From the repository root
 
 For a local route map, [generate the route tiles](docs/route-geometry.md#refresh) before starting the server. Docker handles this during the build.
 
-New displays include the nearest suggested stops and stations without route or destination filters. When Divvy is connected, they also include nearby e-bike and scooter searches. Existing boards keep their saved choices and theme.
+New displays include the nearest suggested stops and stations without route or destination filters. When Divvy is connected, you can also opt into nearby e-bike and scooter searches. Existing boards keep their saved choices and theme.
 
 ### Query one stop
 

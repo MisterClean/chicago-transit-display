@@ -13,6 +13,7 @@ use tokio::sync::{Notify, RwLock, Semaphore};
 
 #[derive(Clone)]
 pub struct Settings {
+    pub daily_summary: bool,
     pub ingress: crate::api::Ingress,
     pub map_origins: Vec<String>,
     pub cta_budget: u32,
@@ -24,6 +25,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            daily_summary: false,
             ingress: Default::default(),
             map_origins: vec![],
             gtfs_rt_key: None,
@@ -49,6 +51,7 @@ impl Settings {
             map_origins.push(origin.to_owned());
         }
         Ok(Self {
+            daily_summary: std::env::var("BOARD_DAILY_SUMMARY").is_ok_and(|v| v == "true"),
             ingress: crate::api::Ingress::from_env()?,
             map_origins,
             cta_budget: std::env::var("CTA_DAILY_BUDGET").map_or(Ok(2880), |s| s.parse())?,
@@ -171,6 +174,8 @@ pub fn active(seen: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
 }
 #[derive(Clone)]
 pub struct AppState {
+    pub(crate) metrics: crate::metrics::Metrics,
+    pub(crate) admission: Arc<crate::api::Admission>,
     pub settings: Arc<Settings>,
     pub cache: Arc<RwLock<Cache>>,
     pub client: Client,
@@ -188,6 +193,8 @@ impl AppState {
     pub fn new(settings: Settings) -> Result<Self, Error> {
         let catalog = Arc::new(Places::new(catalog::load()?)?);
         Ok(Self {
+            metrics: Default::default(),
+            admission: Arc::new(crate::api::Admission::new(settings.ingress.clone())),
             settings: Arc::new(settings),
             cache: Arc::new(RwLock::new(Cache {
                 catalog,
@@ -596,6 +603,7 @@ pub fn collectors(state: AppState) -> tokio::task::JoinSet<Result<(), Error>> {
             Ok(())
         });
     }
+    tasks.spawn(crate::metrics::observe(state.clone()));
     tasks.spawn(crate::schedule::refresh::run(
         state.clone(),
         state.data_dir.clone(),
@@ -603,6 +611,7 @@ pub fn collectors(state: AppState) -> tokio::task::JoinSet<Result<(), Error>> {
     tasks.spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
+            state.admission.expire();
             state.cache.write().await.cleanup(Utc::now());
         }
     });
@@ -781,6 +790,7 @@ async fn divvy_loop(state: AppState) {
                 15
             }
             Err(err) => {
+                state.metrics.count(crate::metrics::Count::ProviderError);
                 failures += 1;
                 state
                     .cache

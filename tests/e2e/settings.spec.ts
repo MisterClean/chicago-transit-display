@@ -39,6 +39,7 @@ test('keyboard setup and saved display preferences survive reload', async ({ pag
 test('pins, filters and reorders a stop, then preserves the selection', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Customize', exact: true }).click();
+  await page.getByRole('button', { name: 'Find nearby' }).click();
   await page.getByRole('button', { name: 'Pin Clark/Lake', exact: true }).click();
   await page.getByRole('button', { name: /Pinned & order/ }).click();
   await page.getByLabel('Route for Clark/Lake').selectOption('Blue');
@@ -76,9 +77,13 @@ test('exports settings and opens a private-label-free independent link with the 
   const sharedPage = await sharedContext.newPage();
   await sharedPage.route('https://api.protomaps.com/**', route => route.abort());
   await sharedPage.goto(link);
+  await expect(sharedPage.getByText(/No location pin/)).toBeVisible();
+  expect(await sharedPage.evaluate(() => localStorage.getItem('near-next:board:v1'))).toBeNull();
+  await sharedPage.getByRole('button', { name: 'Use this display' }).click();
   await expect(sharedPage.getByLabel('Data mode')).toHaveValue('demo');
   await expect(sharedPage.locator('.intro-copy h1')).not.toContainText('Private test label');
-  await expect(sharedPage.locator('.mobility-card')).toHaveCount(6);
+  await expect(sharedPage.locator('.mobility-card')).toHaveCount(defaultConfig.selections.length);
+  await expect(sharedPage.locator('.dock-distance')).toHaveCount(0);
   await sharedPage.getByRole('button', { name: 'Customize', exact: true }).click();
   await sharedPage.getByRole('tab', { name: 'Display', exact: true }).click();
   await sharedPage.getByLabel('Display label').fill('Independent board');
@@ -96,6 +101,8 @@ test('imports a saved file and rejects invalid imports without erasing the board
   await page.getByRole('tab', { name: 'Save & share' }).click();
   const imported = { ...defaultConfig, label: 'Imported lobby' };
   await page.getByLabel('Import settings file').setInputFiles({ name: 'board.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(imported)) });
+  await page.getByRole('checkbox', { name: /Include nearby rides/ }).check();
+  await page.getByRole('button', { name: 'Use this display' }).click();
   await expect(page.getByText('Settings imported and saved on this device.')).toBeVisible();
   await page.getByLabel('Settings JSON').fill('{"version":999}');
   await page.getByRole('button', { name: 'Import settings', exact: true }).click();

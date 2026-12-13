@@ -84,15 +84,20 @@ pub fn router(state: AppState, static_dir: Option<std::path::PathBuf>) -> Router
         state.settings.map_origins.join(" ")
     );
     let csp=HeaderValue::from_str(&format!("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: {maps}; connect-src 'self' blob: {maps}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")).expect("validated HTTPS origins");
-    let admission = Arc::new(Admission::new(state.settings.ingress.clone()));
+    let admission = state.admission.clone();
     router
-        .layer(axum::Extension(crate::delivery::Connections::new()))
+        .layer(axum::Extension(crate::delivery::Connections::new(
+            &state.metrics,
+        )))
         .layer(middleware::from_fn_with_state(admission, admit))
         .layer(tower_http::timeout::TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
             Duration::from_secs(15),
         ))
-        .layer(middleware::from_fn(response_headers))
+        .layer(middleware::from_fn_with_state(
+            state.metrics.clone(),
+            response_headers,
+        ))
         .with_state(state)
         .layer(DefaultBodyLimit::max(16 * 1024))
         .layer(CompressionLayer::new())
@@ -152,7 +157,7 @@ async fn places(state: &AppState, version: Option<&str>, headers: &HeaderMap) ->
     let mut res = if matches {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
-        // Only legacy clients need the serialized citywide catalog.
+        // Editors filter this public catalog locally. Ordinary streaming needs only pinned stops.
         let bytes = p
             .bytes
             .get_or_try_init(|| async {
@@ -178,8 +183,11 @@ async fn places(state: &AppState, version: Option<&str>, headers: &HeaderMap) ->
         .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
     res
 }
+pub(crate) async fn catalog_ready(state: &AppState) -> bool {
+    !state.cache.read().await.catalog.data.places.is_empty()
+}
 async fn ready(State(state): State<AppState>) -> Response {
-    if state.cache.read().await.catalog.data.places.is_empty() {
+    if !catalog_ready(&state).await {
         return error(StatusCode::SERVICE_UNAVAILABLE, "Catalog unavailable.");
     }
     Json(json!({"status":"ready"})).into_response()
@@ -198,7 +206,10 @@ async fn board(
         return error(StatusCode::BAD_REQUEST, message);
     }
     match state.board(query, Utc::now()).await {
-        Ok(data) => Json(data).into_response(),
+        Ok(data) => {
+            state.metrics.count(crate::metrics::Count::Legacy);
+            Json(data).into_response()
+        }
         Err(e) => retry(StatusCode::SERVICE_UNAVAILABLE, e, 2),
     }
 }
@@ -247,6 +258,7 @@ async fn geocode(
     {
         Ok(0) => {}
         Ok(wait) => {
+            state.metrics.count(crate::metrics::Count::QuotaWait);
             return retry(
                 StatusCode::TOO_MANY_REQUESTS,
                 "Address search budget reached.",
@@ -263,7 +275,10 @@ async fn geocode(
     }
     match service::geocode(&state, query).await {
         Ok(value) => Json(value).into_response(),
-        Err(feed_error) => error(StatusCode::BAD_GATEWAY, feed_error.message),
+        Err(feed_error) => {
+            state.metrics.count(crate::metrics::Count::ProviderError);
+            error(StatusCode::BAD_GATEWAY, feed_error.message)
+        }
     }
 }
 pub(crate) fn retry(code: StatusCode, msg: &str, seconds: u64) -> Response {
@@ -276,13 +291,23 @@ struct Window {
     total: usize,
     clients: HashMap<IpAddr, usize>,
 }
-struct Admission {
+impl Window {
+    fn expire(&mut self) {
+        if self.start.elapsed() >= Duration::from_secs(60) {
+            self.start = Instant::now();
+            self.total = 0;
+            self.clients.clear();
+        }
+    }
+}
+
+pub(crate) struct Admission {
     window: Mutex<Window>,
     slots: tokio::sync::Semaphore,
     ingress: Ingress,
 }
 impl Admission {
-    fn new(ingress: Ingress) -> Self {
+    pub(crate) fn new(ingress: Ingress) -> Self {
         Self {
             window: Mutex::new(Window {
                 start: Instant::now(),
@@ -293,15 +318,17 @@ impl Admission {
             ingress,
         }
     }
+    pub(crate) fn expire(&self) {
+        if let Ok(mut window) = self.window.lock() {
+            window.expire();
+        }
+    }
+
     fn allow(&self, ip: Option<IpAddr>) -> bool {
         let Ok(mut w) = self.window.lock() else {
             return false;
         };
-        if w.start.elapsed() >= Duration::from_secs(60) {
-            w.start = Instant::now();
-            w.total = 0;
-            w.clients.clear();
-        }
+        w.expire();
         if w.total >= 6000 {
             return false;
         }
@@ -339,13 +366,19 @@ async fn admit(State(a): State<Arc<Admission>>, req: Request, next: Next) -> Res
     }
     next.run(req).await
 }
-async fn response_headers(req: Request, next: Next) -> Response {
+async fn response_headers(
+    State(metrics): State<crate::metrics::Metrics>,
+    req: Request,
+    next: Next,
+) -> Response {
     let path = req.uri().path();
+    let group = crate::metrics::Endpoint::from_path(path);
     let asset = path.starts_with("/assets/");
     let public = !path.starts_with("/api/")
         && !path.starts_with("/health/")
         && !path.starts_with("/catalog/");
     let mut r = next.run(req).await;
+    metrics.http(group, r.status());
     let ok = r.status().is_success();
     let h = r.headers_mut();
     h.insert(
@@ -371,4 +404,23 @@ async fn response_headers(req: Request, next: Next) -> Response {
         HeaderValue::from_static("geolocation=(self), camera=(), microphone=()"),
     );
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expired_rate_limit_addresses_are_removed_without_another_request() {
+        let admission = Admission::new(Ingress::default());
+        assert!(admission.allow(Some(IpAddr::from([192, 0, 2, 1]))));
+        admission.expire();
+        {
+            let mut window = admission.window.lock().unwrap();
+            assert_eq!(window.clients.len(), 1);
+            window.start -= Duration::from_secs(60);
+        }
+        admission.expire();
+        assert!(admission.window.lock().unwrap().clients.is_empty());
+    }
 }

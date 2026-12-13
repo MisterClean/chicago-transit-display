@@ -14,7 +14,7 @@ test('the offline cache tracks legal notices independently of route tiles', () =
   try {
     mkdirSync(join(directory, 'dist/assets'), { recursive: true });
     mkdirSync(join(directory, 'dist/data'));
-    for (const [path, body] of Object.entries({ 'index.html': '<html></html>', 'favicon.svg': '<svg/>', 'data-notices.html': 'Notice v1' })) {
+    for (const [path, body] of Object.entries({ 'index.html': '<html></html>', 'favicon.svg': '<svg/>', 'data-notices.html': 'Notice v1', 'privacy.html': 'Privacy v1' })) {
       writeFileSync(join(directory, 'dist', path), body);
     }
     writeFileSync(join(directory, 'dist/assets/maplibre-gl-test.js'), 'test');
@@ -28,7 +28,10 @@ test('the offline cache tracks legal notices independently of route tiles', () =
     const refreshed = generate();
     expect(refreshed).toBe(original);
     writeFileSync(join(directory, 'dist/data-notices.html'), 'Notice v2');
-    expect(generate()).not.toBe(refreshed);
+    const notices = generate();
+    expect(notices).not.toBe(refreshed);
+    writeFileSync(join(directory, 'dist/privacy.html'), 'Privacy v2');
+    expect(generate()).not.toBe(notices);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

@@ -16,7 +16,7 @@ export function useLocationDraft(config: BoardConfig, catalog: Catalog, active =
   const origin = useMemo(() => ({ lat: Number(latitude), lon: Number(longitude) }), [latitude, longitude]);
   const previewOrigin = valid ? origin : mapOrigin ?? config.origin;
   const moved = valid && (origin.lat !== Number(config.origin.lat.toFixed(6)) || origin.lon !== Number(config.origin.lon.toFixed(6)));
-  const nearby = useNearby(catalog, active && valid ? { origin: previewOrigin, radius_m: 1600, suggestions: true } : null);
+  const nearby = useNearby(catalog, active);
   const { suggestions, suggestedName } = useMemo(() => nearbyLocationOptions(previewOrigin, nearby.places), [previewOrigin.lat, previewOrigin.lon, nearby.places]);
   const noNearbyStops = !nearby.loading && !nearby.failed && catalog.version !== '' && suggestions.length === 0;
   const replaceStops = (replacePreference ?? moved) && !noNearbyStops;
@@ -39,7 +39,7 @@ export function useLocationDraft(config: BoardConfig, catalog: Catalog, active =
   }
   function apply(current: BoardConfig): BoardConfig {
     const selections = replaceStops ? selectionsForPlaces(chosen) : current.selections;
-    return { ...current, origin: moved ? origin : current.origin, label: name.trim(), selections };
+    return { ...current, no_pin: coordinates === null ? current.no_pin : undefined, origin: moved ? origin : current.origin, label: name.trim(), selections };
   }
   function toggleStop(id: string) {
     setSelectedIds(current => {

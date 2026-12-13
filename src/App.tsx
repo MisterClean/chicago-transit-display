@@ -6,6 +6,7 @@ import { chicagoDataDisclaimer, metraDisclaimer, stationDataDate } from './lib/d
 import { nearbyRides } from './lib/divvy';
 import Divvy from './components/Divvy';
 import MobilityMap from './components/MobilityMap';
+import ImportReview from './components/ImportReview';
 import Onboarding from './components/Onboarding';
 import SetupPanel from './components/SetupPanel';
 import { useBoard } from './lib/useBoard';
@@ -26,13 +27,16 @@ function useViewport() {
 
 export default function App() {
   const data = useBoard();
-  const { needsLocation, config: { label, preferences: { theme } } } = data;
+  const { needsLocation, config: { preferences: { theme } } } = data;
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#f4f6f7' : '#101215');
-    document.title = needsLocation ? 'Set up your Chicago transit display' : `${label || 'Chicago'} · Transit display`;
-  }, [needsLocation, label, theme]);
+    document.title = needsLocation ? 'Set up your Chicago transit display' : 'Chicago transit display';
+  }, [needsLocation, theme]);
 
+  if (data.pending) return <main className="import-page">
+    <ImportReview board={data.pending} mode={data.linkMode} finish={data.reviewLink} />
+  </main>;
   if (needsLocation) return <Onboarding {...data} />;
   return <Display data={data} />;
 }
@@ -128,13 +132,14 @@ function Display({ data }: { data: ReturnType<typeof useBoard> }) {
       <DisplayControls {...data} now={now} kiosk={kiosk} onDisplay={() => void toggleKiosk()} onSetup={openSetup}
         onAbout={() => { modalTrigger.current = document.activeElement as HTMLElement; setInfoOpen(true); }} />
       <div className="source-line">
+        <a href="/privacy.html" target="_blank" rel="noreferrer">Privacy</a>
         {mode === 'demo' ? <span className="demo-note"><strong>DEMO DATA</strong> · <span>Sample arrivals & availability · not for trip planning</span></span>
           : <span>Independent display · Not made or endorsed by CTA.</span>}
         {metra && <span>{metraDisclaimer} Stations updated {mode === 'demo' ? 'with sample data' : stationDataDate(catalog.version)}{metra.schedule && ` · Schedule imported ${metra.schedule.imported_at.slice(0, 10)}`}.</span>}
       </div>
     </footer>
 
-    {setupOpen && <SetupPanel config={config} setConfig={setConfig} catalog={catalog} providers={providers} mode={mode} setMode={setMode} onClose={closeSetup} onDisplay={() => void toggleKiosk()} />}
+    {setupOpen && <SetupPanel geocoding={data.geocoding} config={config} setConfig={setConfig} catalog={catalog} providers={providers} mode={mode} setMode={setMode} onClose={closeSetup} onDisplay={() => void toggleKiosk()} />}
     {infoOpen && <AboutDialog catalogVersion={catalog.version} onClose={closeAbout} attributions={board?.attributions ?? []} mode={mode} />}
     {notice && <div className="toast" role="status"><Check size={18} />{notice}</div>}
   </div>;
@@ -179,7 +184,7 @@ function AboutDialog({ onClose, attributions, mode, catalogVersion }: { catalogV
       <h3>Chicago data notice</h3><p>{chicagoDataDisclaimer}</p>
       <p className="source-links"><a href="https://www.chicago.gov/city/en/narr/foia/data_disclaimer.html" target="_blank" rel="noreferrer">City of Chicago data terms</a><a href="/data-notices.html" target="_blank" rel="noreferrer">Data notices</a></p>
       <h3>Your location & privacy</h3>
-      <p>The app has no accounts or analytics. Your browser stores your board settings. Shared links include coordinates and selected stops; anyone with the link can learn the location. Exported settings also include your display label.</p>
+      <p>Your browser stores the board. The server counts service activity without tracking visitors. Shared stops can suggest a location, and a link can include your pin if you choose. Backups include your label. <a href="/privacy.html" target="_blank" rel="noreferrer">Privacy and data choices</a></p>
       <p>GPS is requested only when you choose “Use my location.” Nearby vehicle searches send your chosen coordinates to this app’s server. Map requests send the viewed area and your IP address to the map provider. Address search sends the text you submit through this app’s server to Geocodio, when configured. The app does not keep address or vehicle location histories.</p>
       <p className="source-links"><a href="https://www.geocod.io/terms-of-use" target="_blank" rel="noreferrer">Geocodio terms</a><a href="https://www.geocod.io/data-sources" target="_blank" rel="noreferrer">Geocodio data sources</a><a href="https://www.geocod.io/gdpr" target="_blank" rel="noreferrer">Geocodio privacy</a><a href="https://protomaps.com/legal" target="_blank" rel="noreferrer">Protomaps terms</a></p>
       <button className="primary-button" onClick={onClose}>Back to the board <ArrowRight size={17} /></button>

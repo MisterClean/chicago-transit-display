@@ -31,12 +31,22 @@ describe('portable board configuration', () => {
     const url = new URL(displayLink(original));
     expect(url.pathname).toBe('/display');
     expect(url.search).toBe('');
-    expect(url.hash).toMatch(/^#v1=/);
+    expect(url.hash).toMatch(/^#v2=/);
+    const text = atob(url.hash.slice(4).split('&')[0].replace(/-/g, '+').replace(/_/g, '/'));
+    expect(text).not.toContain('origin');
+    expect(text).not.toContain(original.selections[0].id);
+    expect(text).not.toContain('destination');
     const shared = configFromHash(url.hash);
     expect(shared).not.toBeNull();
     expect(shared?.label).not.toBe(original.label);
-    expect(shared?.selections).toEqual(original.selections);
-    expect(shared?.origin).toEqual(original.origin);
+    expect(shared?.selections.map(s => s.place_id)).toEqual(original.selections.map(s => s.place_id));
+    expect(shared?.no_pin).toBe(true);
+    expect(shared?.vehicle_rules).toEqual([]);
+    const precise = configFromHash(new URL(displayLink(original, 'live', true)).hash);
+    expect(precise?.origin).toEqual(original.origin);
+    expect(precise?.vehicle_rules.length).toBe(original.vehicle_rules.length);
+    history.replaceState(null, '', url);
+    expect(loadConfig()).toMatchObject({ pending: shared, config: null });
     expect(original.label).toBe('Private household label');
   });
 

@@ -126,3 +126,39 @@
   .welcome-nearby li { gap: .2rem; }
   .welcome-nearby svg { width: 16px; }
 }
+
+.import-review, .map-consent > div {
+  display: grid;
+  gap: 1rem;
+  margin: auto;
+  max-width: 32rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.import-page { display: grid; min-height: 100dvh; padding: 1.5rem; }
+.privacy-choice { display: flex; align-items: baseline; gap: .65rem; line-height: 1.5; margin-block: .6rem; }
+.privacy-choice input { flex: 0 0 auto; }
+.mobility-map-container.map-consent {
+  display: grid;
+  background: var(--surface-low);
+  color: var(--text);
+  padding: 1rem;
+  font-size: .92rem;
+  overflow: auto;
+}
+.map-consent > div { gap: .5rem; max-width: 21rem; }
+.welcome-map .map-consent { position: relative; padding: 4.5rem var(--welcome-inset) 1.5rem; }
+.map-consent strong { display: flex; align-items: center; gap: .65rem; font-size: 1.18rem; }
+.map-consent strong svg { color: var(--accent); }
+.map-consent .primary-button { min-height: 44px; font-size: .95rem; }
+.welcome .text-button { color: var(--accent); font-size: .95rem; font-weight: 600; text-decoration: underline; text-underline-offset: .18em; }
+.welcome-map:has(.map-consent) { display: grid; background: var(--surface-low); }
+@media (max-width: 800px), (orientation: portrait) {
+  .onboarding:has(.map-consent) { grid-template-rows: auto auto 1fr; }
+  .welcome-map .map-consent { height: auto; }
+}
+.onboarding a, .import-review a, .source-line a, .settings-stack a { color: inherit; text-decoration: underline; }
+.onboarding.by-name { grid-template-columns: minmax(0, 36rem); justify-content: center; grid-template-rows: auto 1fr; }
+.by-name .welcome { grid-row: 1; }
+.by-name .welcome-selection { grid-row: 2; }
+.by-name .welcome-selection button { display: block; width: 100%; padding-block: .8rem; text-align: left; border-bottom: 1px solid var(--border); }

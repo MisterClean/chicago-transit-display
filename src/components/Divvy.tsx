@@ -49,7 +49,7 @@ export default function Divvy(props: Props) {
     </div>
     {station && <div className="dock-info">
       <h3>{card.title}</h3>
-      {card.place && <div className="dock-distance">{formatDistance(distanceMeters(origin, card.place), unit)} <Bearing from={origin} to={card.place} /></div>}
+      {!config.no_pin && card.place && <div className="dock-distance">{formatDistance(distanceMeters(origin, card.place), unit)} <Bearing from={origin} to={card.place} /></div>}
     </div>}
     {station ? <DockInventory card={card} now={now} online={online} /> :
       status ? <p className="divvy-status">{status}</p> : <div className="rides">

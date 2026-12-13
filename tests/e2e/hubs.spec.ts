@@ -84,6 +84,7 @@ for (const hub of cases) {
     await page.addInitScript(value => localStorage.setItem('near-next:board:v1', JSON.stringify(value)), config);
     await page.setViewportSize({ width: 1388, height: 819 });
     await page.goto('/');
+    await page.getByRole('button', { name: 'Load map' }).click();
     await expect(page.locator('.divvy-card')).toHaveCount(3);
     await expect(page.locator('.map-state')).toHaveCount(0);
     await expect(page.locator('.arrival-row').first()).toBeVisible();

@@ -1,6 +1,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { setMapAccess } from '../src/lib/mapAccess';
 import MobilityMap from '../src/components/MobilityMap';
 import type { Place } from '../src/lib/types';
 
@@ -43,6 +44,7 @@ const place = (id: string, provider_id: string, routes: string[]): Place => ({ .
 
 beforeEach(() => {
   vi.useFakeTimers();
+  setMapAccess(true);
   maps.length = 0;
   vi.stubEnv('VITE_MAP_STYLE_URL', 'https://example.com/style.json');
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -56,6 +58,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  setMapAccess(false);
   container.remove();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();

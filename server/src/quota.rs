@@ -48,3 +48,36 @@ fn reserve_sync(
     t.commit()?;
     Ok(0)
 }
+
+/// Expire old reservations even if providers stop making requests.
+pub(crate) async fn purge(dir: PathBuf) -> Result<(), Error> {
+    tokio::task::spawn_blocking(move || -> Result<(), Error> {
+        let path = dir.join("usage.sqlite");
+        if !path.try_exists()? {
+            return Ok(());
+        }
+        Connection::open(path)?.execute(
+            "DELETE FROM attempt WHERE at<=?",
+            [chrono::Utc::now().timestamp() - 86400],
+        )?;
+        Ok(())
+    })
+    .await?
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn idle_cleanup_preserves_current_reservations() {
+        let dir = tempfile::tempdir().unwrap();
+        super::reserve_sync(dir.path(), "cta", 10, 1).unwrap();
+        let db = super::Connection::open(dir.path().join("usage.sqlite")).unwrap();
+        db.execute("INSERT INTO attempt VALUES ('cta', 0)", [])
+            .unwrap();
+        super::purge(dir.path().to_owned()).await.unwrap();
+        let count: i64 = db
+            .query_row("SELECT count(*) FROM attempt", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+}

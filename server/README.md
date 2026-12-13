@@ -51,7 +51,7 @@ For local container testing, build with `docker build -t chicago-display .` and 
 
 ## Display subscriptions
 
-The [delivery protocol](../docs/board-delivery.md) covers single-board WebSockets, incremental HTTP fallback, private neighborhood search and cacheable tiles. Preserve the original Host and Origin through the WebSocket proxy. Use HTTPS on public domains. For a dedicated proxy such as Cloudflare Tunnel, use the [private hosting settings](../docs/private-hosting.md) instead of Railway edge trust. The catalog and query endpoints below remain available for older clients.
+The [delivery protocol](../docs/board-delivery.md) covers single-board WebSockets, incremental HTTP fallback, local stop search and cacheable tiles. See [operator monitoring](../docs/privacy-and-analytics.md#operating-the-board) for incident codes and optional daily output. Preserve the original Host and Origin through the WebSocket proxy. Use HTTPS on public domains. For a dedicated proxy such as Cloudflare Tunnel, use the [private hosting settings](../docs/private-hosting.md) instead of Railway edge trust. The public catalog also supports on-device stop discovery. The original query endpoint remains available for older clients.
 
 ## What works
 

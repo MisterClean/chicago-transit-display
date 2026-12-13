@@ -1,7 +1,8 @@
+import { mapHost, setMapAccess, useMapAccess } from '../lib/mapAccess';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Map as LibreMap, VectorTileSource } from 'maplibre-gl';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
-import { LocateFixed, MapPin, Minus, Plus, X } from 'lucide-react';
+import { LocateFixed, Map as MapIcon, MapPin, Minus, Plus, X } from 'lucide-react';
 import type { BoardCard, Origin, Place, Selection, DistanceUnit, PositionSnapshot } from '../lib/types';
 import DockInventory from './DockInventory';
 import type { Ride } from '../lib/divvy';
@@ -42,7 +43,20 @@ function MapCardInfo({ card, now, online, timeFormat }: { card: BoardCard; now: 
   </span>) : <span className="map-data-status">{card.schedule ? 'No scheduled departures in the next 3 hours' : 'No predictions available'}</span>}{state === 'stale' && <span className="map-data-status">{card.schedule ? online ? 'Schedule view needs refresh' : 'Offline · saved schedule' : online ? 'Stale predictions' : 'Offline · last known predictions'}</span>}</>;
 }
 
-export default function MobilityMap({ origin, places, rides, positions, unit, cards = [], interactive = false, centerPin = false, onOriginChange, theme = 'light', now = Date.now(), online = true, mode = 'live', timeFormat = '12h', catalogVersion = '', focusKey = 0, selections }: Props) {
+export default function MobilityMap(props: Props) {
+  const allowed = useMapAccess();
+  const [remember, setRemember] = useState(false);
+  if (!mapHost) return <div className="mobility-map-container map-consent"><div>Map unavailable. Check the map host settings.</div></div>;
+  if (allowed) return <LoadedMap {...props} />;
+  return <div className="mobility-map-container map-consent"><div>
+    <strong><MapIcon size={22} aria-hidden="true" />Neighborhood map</strong>
+    <p>Loading shares your IP and the area in view with {mapHost}{mapHost === location.host ? '' : ' and this server'}.{import.meta.env.VITE_MAP_STYLE_URL && ' The style may load tiles and fonts from other hosts.'}</p>
+    <label className="privacy-choice"><input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} />Remember on this device</label>
+    <button className="primary-button" onClick={() => setMapAccess(true, remember)}>Load map</button>
+  </div></div>;
+}
+
+function LoadedMap({ origin, places, rides, positions, unit, cards = [], interactive = false, centerPin = false, onOriginChange, theme = 'light', now = Date.now(), online = true, mode = 'live', timeFormat = '12h', catalogVersion = '', focusKey = 0, selections }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<LibreMap | null>(null);
   const onChange = useRef(onOriginChange); onChange.current = onOriginChange;
