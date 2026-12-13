@@ -18,10 +18,12 @@ COPY server/src src
 COPY server/build.rs ./
 COPY server/data/catalog.json data/catalog.json
 RUN cargo build --jobs 1 --locked --release --bin import-routes
-# Reuse compiled dependencies but refresh the agency feeds on each Railway build.
-ARG RAILWAY_DEPLOYMENT_ID
-RUN echo "Generating map for ${RAILWAY_DEPLOYMENT_ID:-local}" \
-    && target/release/import-routes \
+# The archives are build inputs. Changed bytes invalidate the geometry layer
+# even on CLI builds that receive no Railway deployment ID or Git metadata.
+ADD https://www.transitchicago.com/downloads/sch_data/google_transit.zip /feeds/cta.zip
+ADD https://schedules.metrarail.com/gtfs/schedule.zip /feeds/metra.zip
+ADD https://www.pacebus.com/gtfsdownload /feeds/pace.zip
+RUN target/release/import-routes ../.cache/routes/transit-routes.geojson /feeds/cta.zip /feeds/metra.zip /feeds/pace.zip \
     && REQUIRE_ROUTE_GEOMETRY=1 cargo test --jobs 1 --locked --release --lib tiles::tests \
     && REQUIRE_ROUTE_GEOMETRY=1 cargo build --jobs 1 --locked --release --bin near-and-next-server \
     && strip target/release/near-and-next-server

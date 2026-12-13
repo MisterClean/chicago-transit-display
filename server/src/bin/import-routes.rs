@@ -244,7 +244,14 @@ async fn main() -> Result<()> {
     let mut sources = Vec::new();
     for (agency, url) in SOURCES {
         let bytes = if let Some(path) = args.next() {
-            fs::read(path)?
+            let mut bytes = Vec::new();
+            fs::File::open(path)?
+                .take(LIMIT + 1)
+                .read_to_end(&mut bytes)?;
+            if bytes.len() > LIMIT as usize {
+                return Err(format!("{agency} archive exceeds import size limit").into());
+            }
+            bytes
         } else {
             download(&client, agency, url).await?
         };

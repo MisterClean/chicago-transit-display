@@ -4,7 +4,13 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 
 const file = '.cache/routes/fingerprints.json';
 const previous = existsSync(file) ? new Map(JSON.parse(readFileSync(file, 'utf8'))) : undefined;
-const { features } = JSON.parse(readFileSync('.cache/routes/transit-routes.geojson', 'utf8'));
+const { features, sources } = JSON.parse(readFileSync('.cache/routes/transit-routes.geojson', 'utf8'));
+const dockerfile = readFileSync('Dockerfile', 'utf8').split(/\r?\n/);
+for (const { agency, url } of sources) {
+  if (!dockerfile.includes(`ADD ${url} /feeds/${agency}.zip`)) {
+    throw Error(`Docker and the importer disagree on the ${agency} feed`);
+  }
+}
 const current = new Map(features.map(feature => [
   feature.properties.id, createHash('sha256').update(JSON.stringify(feature)).digest('hex'),
 ]));
