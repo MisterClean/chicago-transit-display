@@ -318,6 +318,21 @@ async fn discovery_is_geographic_paginated_and_does_not_echo_an_origin() {
     }
 }
 
+#[cfg(not(has_route_tiles))]
+#[tokio::test]
+async fn bootstrap_build_does_not_advertise_nonexistent_tiles() {
+    let app = router(AppState::new(Settings::default()).unwrap(), None);
+    let request = Request::builder()
+        .uri("/api/v1/routes")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.oneshot(request).await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+}
+
+#[cfg(has_route_tiles)]
 #[tokio::test]
 async fn route_tiles_are_small_immutable_and_version_scoped() {
     let (_, manifest) = request("/api/v1/routes", None).await;

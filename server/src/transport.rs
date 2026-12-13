@@ -26,6 +26,7 @@ pub fn allowed_url(url: &Url) -> bool {
             url.host_str(),
             Some(
                 "www.transitchicago.com"
+                    | "www.pacebus.com"
                     | "transitdata.transitchicago.com"
                     | "gbfs.divvybikes.com"
                     | "gbfs.lyft.com"

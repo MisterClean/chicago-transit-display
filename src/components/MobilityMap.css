@@ -58,6 +58,7 @@
 .map-layer-controls button { min-height: 30px; padding: 6px 9px; border: none; box-shadow: none; font-weight: 620; }
 .map-layer-controls button:hover { background: var(--surface-high); }
 .layer-bus { border-color: #537fe6; }
+.layer-pace { border-color: #2a9d8f; }
 .position-key {
   position: absolute; bottom: 51px; left: 10px; z-index: 5; display: flex; align-items: center;
   gap: 4px; background: var(--map-surface); color: var(--map-text); padding: 4px 8px; border-radius: 5px;

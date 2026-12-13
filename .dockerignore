@@ -6,6 +6,7 @@
 !index.html
 !src
 !public
+public/data/transit-routes.geojson
 !scripts
 scripts/*
 !scripts/build-sw.mjs

@@ -8,6 +8,7 @@ pub mod transport;
 pub mod api;
 mod delivery;
 mod nearby;
+#[cfg(has_route_tiles)]
 mod tiles;
 
 pub mod quota;
