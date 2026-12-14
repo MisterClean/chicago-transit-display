@@ -24,6 +24,11 @@ for (const theme of ['dark', 'light'] as const) {
     await page.getByRole('button', { name: 'Customize', exact: true }).click();
     const settings = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
     expect(settings.violations).toEqual([]);
+    await page.getByRole('tab', { name: 'Share', exact: true }).click();
+    await page.getByText('Back up or restore settings').click();
+    const sharing = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+    expect(sharing.violations).toEqual([]);
+    expect(await page.locator('.setup-body').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     await page.getByRole('tab', { name: 'Location', exact: true }).click();
     await page.getByLabel('Location name', { exact: true }).fill('A new corner');
     await page.getByRole('radio', { name: /Replace with nearby stops/ }).check();

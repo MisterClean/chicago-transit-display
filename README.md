@@ -54,10 +54,19 @@ On hosts with **Divvy** enabled, use **Connections → Divvy** to pin a dock or 
 
 Choose a theme, text size, and orientation under **Customize → Display**. Close settings and select the fullscreen icon for **Display mode**. Pages rotate every 25 seconds unless reduced motion is on. Tap to bring back the controls, select **Pause rotation** to hold a page, or press **Esc** to exit. Check the device’s sleep settings for unattended use.
 
-Settings save in this browser. To move a board, open **Customize → Save & share**.
+### Share a board
 
-- **Copy display link** shares stops, routes, display options and mode. It omits your label and typed destinations. Including your precise pin and ride settings requires a separate choice. Anyone with the link can decode it. Recipients review an independent copy with the map and ride requests off by default.
-- **Export settings** saves a JSON backup including your label, filters and any pin. Review it before replacing your settings. Reset this device erases the saved board, mode and map permission. Use this to move between local installations, since a `127.0.0.1` link always points to the device opening it.
+**Copy the link in your address bar.** The link updates when you create a display or change its stops, order, routes, arrival limits, view, display preferences or Live/Demo mode. Each copy captures the board at that moment. Later edits stay independent.
+
+The browser saves your full board in local storage. Reload your current link or open the site without a link to keep your label, typed destinations, pin, map settings and nearby ride searches. These details stay out of the address bar. Anyone with the link can read the stops and routes, which may reveal your area.
+
+A new browser opens the shared board immediately with the map off. If a different board is already saved, choose **Use this display** to replace it or **Cancel** to go back. Older links and links with a pin always ask for review.
+
+Under **Customize → Share** you can also do the following.
+
+- Select **Include my precise pin** and **Copy link with pin** to send a separate link with the pin and nearby ride settings. The recipient chooses whether to enable ride searches.
+- Open **Back up or restore settings** to export or import a JSON file with your label, filters and any pin. Keep it private. Use a file between local installations, since a `127.0.0.1` link points to the device opening it.
+- **Reset this device** clears the current address, saved board, mode and map permission. Copies in messages, bookmarks and browser history can still open.
 
 ## Read the board
 

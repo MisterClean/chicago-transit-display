@@ -56,6 +56,7 @@ test('click and drag preview a new pin and only confirmation saves an unfiltered
   await page.getByRole('button', { name: 'Create display' }).click();
   await expect(page.getByLabel('Data mode')).toHaveValue('live');
   const saved = (await storedBoard(page))!;
+  await expect(page).toHaveURL(/#v3=.+&mode=live$/);
   expect(saved.origin.lon).toBe(lon);
   expect(saved.preferences).toMatchObject({ theme: 'light', show_map: true, show_alerts: true });
   expect(saved.vehicle_rules.map(rule => rule.type)).toEqual(['electric', 'scooter']);
@@ -203,10 +204,12 @@ test('remembered map access is revocable and reset clears this board only', asyn
   await expect(page.getByRole('button', { name: 'Load map' })).toBeVisible();
   await page.evaluate(() => localStorage.setItem('unrelated-setting', 'keep'));
   await page.getByRole('button', { name: 'Customize', exact: true }).click();
-  await page.getByRole('tab', { name: 'Save & share' }).click();
+  await page.getByRole('tab', { name: 'Share' }).click();
   await page.getByRole('button', { name: 'Reset this device' }).click();
   await page.getByRole('button', { name: 'Confirm reset' }).click();
   await expect(page.getByRole('heading', { name: 'Where’s your display?' })).toBeVisible();
   expect(await storedBoard(page)).toBeNull();
   expect(await page.evaluate(() => localStorage.getItem('unrelated-setting'))).toBe('keep');
+  await expect(page).toHaveURL('/');
+  expect(await page.evaluate(() => localStorage.getItem('near-next:mode'))).toBeNull();
 });

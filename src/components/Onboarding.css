@@ -135,6 +135,8 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+.import-review :is(h1, h3) { font-size: 1.5rem; line-height: 1.2; text-wrap: balance; }
+.import-review button { min-height: 44px; font-size: var(--text-small); }
 .import-page { display: grid; min-height: 100dvh; padding: 1.5rem; }
 .privacy-choice { display: flex; align-items: baseline; gap: .65rem; line-height: 1.5; margin-block: .6rem; }
 .privacy-choice input { flex: 0 0 auto; }
