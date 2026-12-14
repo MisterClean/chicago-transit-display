@@ -42,6 +42,22 @@ Leave `BOARD_DAILY_SUMMARY` unset or false for private screens. Only the exact v
 
 The record contains `v`, `type`, `day` and a numeric `counts` object. Divide `stream_minutes` by 60 to estimate connected screen-hours. Compare `peak_streams` with `stream_limit`. The five first-write buckets end at 100, 500, 1,000 and 5,000 ms, then above 5,000 ms. The transit buckets use the first applicable result in order of fresh, degraded, loading and empty. HTTP error groups are stream, board, catalog, geocode and other. Initial polls and later updates count separately. No value measures unique people.
 
+### Diagnosing CTA Trip Updates
+
+For each `board_day` record, `counts.cta_unmapped_by_reason` breaks down `counts.cta_unmapped`. The first applicable rejection wins. Older v1 records lack this optional object, so their breakdown is unknown. The total and the meaning of `cta_events` (accepted events) are unchanged.
+
+| Reason | What to check |
+| --- | --- |
+| `route_mismatch` | Compare the realtime route with the normalized route of the matched timetable call. Check the installed edition and route aliases. |
+| `invalid_stop_id` | Check assigned, explicit and sequence-derived stop IDs for missing, blank, overlong or control characters. |
+| `invalid_route` | Check whether the active trip descriptor or static call supplies a usable route label. |
+| `missing_place` | Compare the feed's stops and parent stations with the imported stop-to-place mapping and catalog coverage. |
+| `unknown_pickup` | A scheduled trip has a place but neither the realtime update nor the static call supplies a pickup rule. Check the trip and stop-sequence join. |
+
+In Railway, filter on `logs{service=display @type=board_day}`. Sum the five fields and verify they equal `cta_unmapped`. Rank reasons by count over comparable observed minutes and snapshot counts. Divide each by `cta_events + cta_unmapped` when positive to compare its contribution across days. Each snapshot can repeat predictions. These ratios cannot measure unique missed departures.
+
+Missing times, ambiguous joins, unsupported trips and deliberate skips such as explicit no-pickup remain outside the unmapped total. Only successfully decoded snapshots contribute. An entirely unmapped snapshot still fails validation. Check provider errors alongside this breakdown. No stop, route or trip identifiers are logged.
+
 Before enabling history, verify access and deletion for log readers, exports and backups. The checked Railway environment advertised a 30-day log window. That describes visibility and does not prove deletion. Before public launch, publish a direct operator contact, confirm actual retention and edge settings and review the legal scope below.
 
 ## Original audit
