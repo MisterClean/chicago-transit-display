@@ -3,7 +3,7 @@ import { ArrowRight, Bike, Bus, MapPin, TrainFront, TramFront } from 'lucide-rea
 import { useMapAccess } from '../lib/mapAccess';
 import { withoutPin } from '../lib/config';
 import { sharedMobility } from '../lib/features';
-import { selectionsForPlaces } from '../lib/location';
+import { findStopsByName, selectionsForPlaces } from '../lib/location';
 import type { useBoard } from '../lib/useBoard';
 import { useLocationDraft } from '../lib/useLocationDraft';
 import { CoordinateFields, LocateButton } from './LocationSettings';
@@ -24,9 +24,7 @@ export default function Onboarding({ config, catalog, providers, mode, setMode, 
   // this build or the server has explicitly left it disconnected.
   const divvy = sharedMobility && !providers.some(provider => provider.id === 'divvy'
     && (provider.connection_state === 'disabled' || provider.connection_state === 'pending'));
-  const matches = byName && search.trim() ? nearby.places.filter(place =>
-    (divvy || place.kind !== 'shared_station') && place.name.toLowerCase().includes(search.trim().toLowerCase())
-  ).slice(0, 20) : [];
+  const matches = byName ? findStopsByName(nearby.places, search, divvy) : [];
   const stops = suggestions.filter(place => divvy || place.kind !== 'shared_station');
   const services = [
     { name: 'CTA bus', icon: Bus, available: stops.some(place => place.kind === 'bus_stop') },

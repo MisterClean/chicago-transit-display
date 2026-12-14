@@ -170,6 +170,10 @@ test('search and draft coordinates stay local and a board can start without a pi
   const input = page.getByLabel('Stop or station name');
   await input.fill('private search fixture');
   await expect(page.getByText('No matching stops')).toBeVisible();
+  await input.fill('Damen');
+  await expect(page.getByRole('button', { name: /^Damen · rail station/ })).toHaveCount(4);
+  await input.fill('Damen Blue');
+  await expect(page.getByRole('button', { name: /^Damen · rail station Blue$/ })).toBeVisible();
   await input.fill('Clark/Lake');
   await page.getByRole('button', { name: /Clark\/Lake/ }).first().click();
   await expect.poll(() => frames.length).toBe(1);
@@ -186,6 +190,36 @@ test('search and draft coordinates stay local and a board can start without a pi
   expect(requests.filter(path => !['/api/v1/catalog', '/api/v1/capabilities'].includes(path))).toEqual([]);
   expect(maps).toBe(0);
   expect(frames).toHaveLength(1);
+});
+
+test('a shared schedule timeline leaves page buttons and Customize reachable', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.route('**/api/v1/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/capabilities')) return route.fulfill({ json: capabilities });
+    if (path.endsWith('/catalog')) return route.fulfill({ json: demoCatalog });
+    if (!path.endsWith('/board/query')) return route.abort();
+    const board = createDemoBoard({ ...defaultConfig, ...route.request().postDataJSON() });
+    for (const card of board.cards) {
+      for (const event of card.events) {
+        event.time_basis = 'schedule';
+        event.scheduled_at = event.expected_at ?? event.scheduled_at;
+        event.expected_at = null;
+      }
+    }
+    return route.fulfill({ json: board });
+  });
+  await page.goto('/display#train=40460:Brown&bus=769&bus=4626&train=40380:Blue&metra=CUS:BNSF&train=40710&view=timeline&scale=1.1&orientation=portrait');
+  await expect(page.locator('.arrival-row').first()).toBeVisible();
+  const pages = await page.locator('.page-dot').count();
+  expect(pages).toBeGreaterThan(1);
+  for (let index = 0; index < pages; index++) {
+    const overflow = await page.locator('.departures').evaluate(el => el.scrollHeight - el.clientHeight);
+    expect(overflow).toBeLessThanOrEqual(2);
+    await page.getByRole('button', { name: 'Next board page' }).click({ timeout: 3000 });
+  }
+  await page.getByRole('button', { name: 'Customize', exact: true }).click({ timeout: 3000 });
+  await expect(page.getByRole('dialog')).toBeVisible();
 });
 
 test('remembered map access is revocable and reset clears this board only', async ({ page }) => {
