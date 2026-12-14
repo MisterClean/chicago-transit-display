@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { configFromHash, displayLink, importConfig, loadConfig, resetConfig, serializeConfig, STORAGE_KEY } from '../src/lib/config';
+import { linkFromHash, displayLink, importConfig, loadConfig, pinnedDisplayLink, resetConfig, serializeConfig, STORAGE_KEY } from '../src/lib/config';
 import { config } from './fixtures';
 
 describe('portable board configuration', () => {
@@ -31,23 +31,120 @@ describe('portable board configuration', () => {
     const url = new URL(displayLink(original));
     expect(url.pathname).toBe('/display');
     expect(url.search).toBe('');
-    expect(url.hash).toMatch(/^#v2=/);
-    const text = atob(url.hash.slice(4).split('&')[0].replace(/-/g, '+').replace(/_/g, '/'));
-    expect(text).not.toContain('origin');
-    expect(text).not.toContain(original.selections[0].id);
-    expect(text).not.toContain('destination');
-    const shared = configFromHash(url.hash);
+    expect(url.hash).toBe('#stop=cta-rail-40460::3&theme=dark');
+    const shared = linkFromHash(url.hash)?.board;
     expect(shared).not.toBeNull();
     expect(shared?.label).not.toBe(original.label);
     expect(shared?.selections.map(s => s.place_id)).toEqual(original.selections.map(s => s.place_id));
     expect(shared?.no_pin).toBe(true);
     expect(shared?.vehicle_rules).toEqual([]);
-    const precise = configFromHash(new URL(displayLink(original, 'live', true)).hash);
+    const precise = linkFromHash(new URL(pinnedDisplayLink(original, 'live')).hash)?.board;
     expect(precise?.origin).toEqual(original.origin);
     expect(precise?.vehicle_rules.length).toBe(original.vehicle_rules.length);
     history.replaceState(null, '', url);
-    expect(loadConfig()).toMatchObject({ pending: shared, config: null });
+    expect(loadConfig()).toMatchObject({ config: shared, mode: 'live' });
+    expect(loadConfig().pending).toBeUndefined();
     expect(original.label).toBe('Private household label');
+  });
+
+  it('shares ordered stops with Unicode routes and limits but never local fields', () => {
+    const original = config();
+    original.selections = [
+      { id: 'home', place_id: 'cta:rail_station:40380', route: 'O’Hare & Loop', destination: 'Private filter', limit: 1 },
+      { id: 'work', place_id: 'cta:bus_stop:769', limit: 5 },
+    ];
+    original.preferences.show_map = true;
+    const url = new URL(displayLink(original, 'demo'));
+    expect(url.hash).toBe('#train=40380:O%E2%80%99Hare%20%26%20Loop:1&bus=769::5&theme=dark&mode=demo');
+    const shared = linkFromHash(url.hash)!.board;
+    expect(shared.selections).toEqual([
+      { id: 'stop-0', place_id: 'cta:rail_station:40380', route: 'O’Hare & Loop', limit: 1 },
+      { id: 'stop-1', place_id: 'cta:bus_stop:769', limit: 5 },
+    ]);
+    expect(shared.preferences).toMatchObject({ ...original.preferences, show_map: false });
+    expect(displayLink(shared, 'demo')).toBe(url.href);
+  });
+
+  it('opens a hand-written Belmont board and omits default display settings', () => {
+    const hash = '#train=41320:Brown&train=41320:Red&bus=17379:77&bus=17380:77';
+    const { board, mode } = linkFromHash(hash + '&view=board&theme=light&mode=live')!;
+    expect(mode).toBe('live');
+    expect(board.selections.map(s => [s.place_id, s.route, s.limit])).toEqual([
+      ['cta:rail_station:41320', 'Brown', 2], ['cta:rail_station:41320', 'Red', 2],
+      ['cta:bus_stop:17379', '77', 2], ['cta:bus_stop:17380', '77', 2],
+    ]);
+    expect(board.preferences).toEqual({ view: 'board', theme: 'light', time_format: '12h', distance_unit: 'imperial',
+      show_map: false, show_alerts: true, text_scale: 1, orientation: 'auto' });
+    expect(new URL(displayLink(board, mode)).hash).toBe(hash);
+  });
+
+  it('round-trips mixed providers, escaped delimiters and every non-default option', () => {
+    const hash = '#metra=CUS:BNSF&bus=769&divvy=dock-1::3&stop=future%3A42:A%3AB%26C%2B%25%23%3D:4'
+      + '&view=timeline&theme=dark&clock=24h&units=metric&alerts=off&scale=1.2&orientation=portrait&mode=demo';
+    const { board, mode } = linkFromHash(hash)!;
+    expect(mode).toBe('demo');
+    expect(board.selections.map(s => s.place_id)).toEqual([
+      'metra:metra_station:CUS', 'cta:bus_stop:769', 'divvy:shared_station:dock-1', 'future:42',
+    ]);
+    expect(board.selections[3]).toMatchObject({ route: 'A:B&C+%#=', limit: 4 });
+    expect(board.preferences).toEqual({ view: 'timeline', theme: 'dark', time_format: '24h', distance_unit: 'metric',
+      show_map: false, show_alerts: false, text_scale: 1.2, orientation: 'portrait' });
+    expect(new URL(displayLink(board, mode)).hash).toBe(hash);
+    const empty = displayLink({ ...board, selections: [] });
+    expect(new URL(empty).hash).toMatch(/^#stops=none&/);
+    expect(linkFromHash(new URL(empty).hash)?.board.selections).toEqual([]);
+  });
+
+  it('rejects broken or private fields without replacing local settings', () => {
+    const saved = config();
+    localStorage.setItem(STORAGE_KEY, serializeConfig(saved));
+    for (const hash of [
+      '#train=', '#bus=:77', '#bus=769:65:6', '#train=41320:Red:2:1', '#bus=769:%ZZ', '#train=bad%20id',
+      '#theme=dark', '#bus=769&stops=none', '#bus=769&view=map', '#bus=769&mode=demo&mode=live',
+      '#bus=769&theme=dark&theme=light', '#bus=769&alerts=yes', '#bus=769&scale=2', '#bus=769&mode=test',
+      '#bus=769&label=private', '#bus=769&origin=42', '#bus=769&show_map=true', '#bus=769&destination=home',
+      '#' + Array(13).fill('bus=769').join('&'),
+    ]) {
+      history.replaceState(null, '', '/display' + hash);
+      const result = loadConfig();
+      expect(result.config).toEqual(saved);
+      expect(result.pending).toBeUndefined();
+      expect(result.warning, hash).toMatch(/Couldn’t open/);
+    }
+  });
+
+  it('recognizes matching v3 bookmarks and equivalent explicit defaults without losing private fields', () => {
+    const original = config();
+    localStorage.setItem(STORAGE_KEY, serializeConfig(original));
+    const payload = { stops: [['cta-rail-40460', 3, null]], preferences: { ...original.preferences, show_map: false } };
+    const v3 = '#v3=' + Buffer.from(JSON.stringify(payload)).toString('base64url') + '&mode=live';
+    for (const hash of [v3, '#theme=dark&stop=cta-rail-40460::3&view=board']) {
+      history.replaceState(null, '', '/display' + hash);
+      const result = loadConfig();
+      expect(result.config).toEqual(original);
+      expect(result.pending).toBeUndefined();
+      expect(result.warning).toBeUndefined();
+    }
+  });
+
+  it('cannot enable private settings by adding them to a v3 link', () => {
+    const original = config();
+    const encode = (stops: unknown) => '#v3=' + Buffer.from(JSON.stringify({ ...original, stops,
+      preferences: { ...original.preferences, show_map: true },
+    })).toString('base64url') + '&mode=live';
+    const shared = linkFromHash(encode([]))!.board;
+    expect(shared.no_pin).toBe(true);
+    expect(shared.label).not.toBe(original.label);
+    expect(shared.origin).not.toEqual(original.origin);
+    expect(shared.vehicle_rules).toEqual([]);
+    expect(shared.preferences.show_map).toBe(false);
+    for (const stops of [[['stop', 0, null]], [['bad id', 1, null]], [['stop', 1, 'a', 'b']], Array(13).fill(['stop', 1, null])]) {
+      expect(() => linkFromHash(encode(stops))).toThrow();
+    }
+    const valid = encode([]);
+    for (const hash of [valid.replace('&mode=live', ''), valid + '&mode=demo', '#v3=' + 'x'.repeat(22000) + '&mode=demo']) {
+      expect(() => linkFromHash(hash)).toThrow();
+    }
   });
 
   it('does not forward unknown fields or credentials into exports or links', () => {
@@ -57,7 +154,7 @@ describe('portable board configuration', () => {
     expect(exported).not.toContain('Private full street address');
     expect(exported).not.toContain('not-a-real-provider-key');
     expect(Object.keys(sanitized)).not.toContain('provider_key');
-    expect(configFromHash(new URL(displayLink(sanitized)).hash)).not.toHaveProperty('address');
+    expect(linkFromHash(new URL(displayLink(sanitized)).hash)?.board).not.toHaveProperty('address');
   });
 
   it('rejects corrupt and unsupported configuration data', () => {
@@ -65,8 +162,8 @@ describe('portable board configuration', () => {
       expect(() => importConfig(value)).toThrow();
     }
     expect(() => importConfig(' '.repeat(16_385))).toThrow();
-    expect(() => configFromHash('#v1=not-valid-base64-json')).toThrow();
-    expect(configFromHash('')).toBeNull();
+    expect(() => linkFromHash('#v1=not-valid-base64-json')).toThrow();
+    expect(linkFromHash('')).toBeNull();
   });
 
   it.each([
@@ -118,6 +215,6 @@ it('shares each display view and still accepts boards saved before the view sele
   expect(importConfig(JSON.stringify(original))).toEqual(original);
   for (const view of ['board', 'panels', 'timeline'] as const) {
     const url = new URL(displayLink({ ...original, preferences: { ...original.preferences, view } }));
-    expect(configFromHash(url.hash)?.preferences.view).toBe(view);
+    expect(linkFromHash(url.hash)?.board.preferences.view).toBe(view);
   }
 });

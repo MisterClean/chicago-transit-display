@@ -1,10 +1,9 @@
 import ImportReview from './ImportReview';
-import { MODE_KEY } from '../lib/useBoard';
 import { setMapAccess, useMapAccess } from '../lib/mapAccess';
 import { sharedMobility } from '../lib/features';
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import {
-  ArrowDown, ArrowRight, ArrowUp, Bike, Bus, Check, Copy, Download,
+  ArrowDown, ArrowRight, ArrowUp, Bike, Bus, Check, Copy, Download, Link2,
   Expand, FileUp, MapPin, Monitor, Plus, Search, ShieldCheck,
   SlidersHorizontal, TrainFront, TramFront, Trash2, TriangleAlert, X, Zap,
 } from 'lucide-react';
@@ -12,14 +11,15 @@ import LocationSettings from './LocationSettings';
 import { useNearby } from '../lib/useNearby';
 import { useLocationDraft } from '../lib/useLocationDraft';
 import { metraDisclaimer, stationDataDate } from '../lib/data-notices';
-import { exportConfig, importConfig, displayLink, STORAGE_KEY } from '../lib/config';
+import { exportConfig, importConfig, displayLink, pinnedDisplayLink, MAX_CONFIG_BYTES, MODE_KEY, STORAGE_KEY } from '../lib/config';
 import { distanceMeters, formatDistance } from '../lib/format';
 import { displayViews } from '../lib/types';
 import type { BoardConfig, Catalog, Place, PlaceKind, Provider } from '../lib/types';
 
-type Tab = 'location' | 'connections' | 'display' | 'save';
+type Tab = 'location' | 'connections' | 'display' | 'share';
 type Props = {
   geocoding: boolean;
+  saveWarning?: string;
   config: BoardConfig;
   setConfig: Dispatch<SetStateAction<BoardConfig>>;
   catalog: Catalog;
@@ -38,7 +38,7 @@ const categories: { id: PlaceKind | 'all'; label: string; icon: typeof Bus; radi
 ];
 const uid = () => crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
-export default function SetupPanel({ geocoding, config, setConfig, catalog, providers, mode, setMode, onClose, onDisplay }: Props) {
+export default function SetupPanel({ saveWarning, geocoding, config, setConfig, catalog, providers, mode, setMode, onClose, onDisplay }: Props) {
   const [tab, setTab] = useState<Tab>('connections');
   const [feedback, setFeedback] = useState('');
   const [feedbackError, setFeedbackError] = useState(false);
@@ -96,12 +96,12 @@ export default function SetupPanel({ geocoding, config, setConfig, catalog, prov
     { id: 'location', label: 'Location', icon: MapPin },
     { id: 'connections', label: 'Connections', icon: Plus },
     { id: 'display', label: 'Display', icon: Monitor },
-    { id: 'save', label: 'Save & share', icon: Download },
+    { id: 'share', label: 'Share', icon: Link2 },
   ];
 
   return <div className="setup-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) requestClose(); }}>
     <div ref={panelRef} className="setup-panel" role="dialog" aria-modal="true" aria-labelledby="setup-title">
-      <header className="setup-header"><div><span className="dialog-eyebrow">Settings</span><h2 id="setup-title">Customize display</h2><p>Choose locations, mobility options, and display preferences. <a href="/privacy.html" target="_blank" rel="noreferrer">Privacy</a></p></div><button ref={closeRef} className="icon-button close-setup" aria-label="Close customization" onClick={() => requestClose()}><X size={22} /></button></header>
+      <header className="setup-header"><div><span className="dialog-eyebrow">Settings</span><h2 id="setup-title">Customize display</h2><p>Copy the URL to share stops and display settings without your pin. <a href="/privacy.html" target="_blank" rel="noreferrer">Privacy</a></p></div><button ref={closeRef} className="icon-button close-setup" aria-label="Close customization" onClick={() => requestClose()}><X size={22} /></button></header>
       <div className="setup-tabs" role="tablist" aria-label="Board settings">{tabs.map((item, index) => <button role="tab" key={item.id} id={`tab-${item.id}`} aria-controls={`panel-${item.id}`} aria-selected={tab === item.id} tabIndex={tab === item.id ? 0 : -1} className={tab === item.id ? 'active' : ''} onClick={() => { setFeedback(''); setTab(item.id); }} onKeyDown={event => {
         if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
         event.preventDefault();
@@ -112,11 +112,12 @@ export default function SetupPanel({ geocoding, config, setConfig, catalog, prov
         {tab === 'location' && <LocationSettings geocoding={geocoding} mode={mode} config={config} catalog={catalog} providers={providers} draft={location} announce={announce} />}
         {tab === 'connections' && <ConnectionsSettings config={config} setConfig={setConfig} catalog={catalog} providers={providers} mode={mode} announce={announce} />}
         {tab === 'display' && <DisplaySettings config={config} setConfig={setConfig} mode={mode} setMode={setMode} />}
-        {tab === 'save' && <SaveSettings config={config} setConfig={setConfig} mode={mode} announce={announce} />}
+        {tab === 'share' && <ShareSettings config={config} setConfig={setConfig} mode={mode} announce={announce} />}
       </div>
       {feedback && <div className={`setup-feedback${feedbackError ? ' is-error' : ''}`} role="status">{feedbackError ? <TriangleAlert size={17} /> : <Check size={17} />}<span>{feedback}</span></div>}
       <footer className={`setup-footer${location.dirty ? ' has-location-draft' : ''}`}>
-        <span role="status">{location.dirty ? <MapPin size={15} /> : <ShieldCheck size={15} />}{location.dirty ? 'Location changes not applied' : tab === 'location' ? 'Location saved on this device' : 'Saved automatically on this device'}</span>
+        {saveWarning ? <span role="alert"><TriangleAlert size={15} />{saveWarning}</span> :
+        <span role="status">{location.dirty ? <MapPin size={15} /> : <ShieldCheck size={15} />}{location.dirty ? 'Location changes not applied' : tab === 'location' ? 'Location saved on this device' : 'Saved automatically on this device'}</span>}
         <div>{location.dirty ? <button className="secondary-button" onClick={discardLocation}>Discard changes</button> : <>{tab !== 'location' && <button className="secondary-button setup-display" onClick={() => requestClose(onDisplay)}><Expand size={16} />Display mode</button>}<button ref={doneRef} className={tab === 'location' ? 'secondary-button' : 'primary-button'} onClick={() => requestClose()}>Done <Check size={17} /></button></>}
           {(tab === 'location' || location.dirty) && <button ref={applyRef} className="primary-button" disabled={!location.canApply} onClick={applyLocation}><Check size={16} />Apply location</button>}
         </div>
@@ -236,19 +237,25 @@ function DisplaySettings({ config, setConfig, mode, setMode }: SettingsProps & P
   </div>;
 }
 
-function SaveSettings({ config, setConfig, mode, announce }: SettingsProps & Pick<Props, 'mode'> & { announce: Announce }) {
+function ShareSettings({ config, setConfig, mode, announce }: SettingsProps & Pick<Props, 'mode'> & { announce: Announce }) {
   const [includePin, setIncludePin] = useState(false);
   const [pending, setPending] = useState<BoardConfig>();
   const [importText, setImportText] = useState('');
-  const [link, setLink] = useState('');
+  const [manualLink, setManualLink] = useState('');
   const [resetArmed, setResetArmed] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   async function copyLink() {
+    let url: string;
+    try { url = includePin ? pinnedDisplayLink(config, mode) : displayLink(config, mode); }
+    catch { announce('Couldn’t create a link. Check your settings and try again.', true); return; }
     try {
-      const url = displayLink(config, mode, includePin); setLink(url);
-      if (!navigator.clipboard?.writeText) { announce('Display link is ready below. Select and copy it.'); return; }
-      await navigator.clipboard.writeText(url); announce('Display link copied. It opens an independent copy of this board.');
-    } catch { announce('The clipboard is unavailable. Select and copy the display link below.', true); }
+      await navigator.clipboard.writeText(url);
+      setManualLink('');
+      announce(includePin ? 'Link copied with your precise pin.' : 'Display link copied.');
+    } catch {
+      setManualLink(url);
+      announce('The clipboard is unavailable. Select and copy the display link.', true);
+    }
   }
   function applyImport(text: string) {
     try { setPending(importConfig(text)); }
@@ -262,22 +269,46 @@ function SaveSettings({ config, setConfig, mode, announce }: SettingsProps & Pic
       window.location.replace('/');
     } catch { announce('Could not clear settings. Clear site data in your browser.', true); }
   }
-  if (pending) return <ImportReview board={pending} mode={mode} finish={next => {
+  if (pending) return <ImportReview embedded currentLabel={config.label} board={pending} mode={mode} finish={next => {
     setPending(undefined);
     if (next) {
-      setConfig(next); setImportText(''); setLink(''); setIncludePin(false);
-      announce('Settings imported and saved on this device.');
+      setConfig(next); setImportText(''); setManualLink(''); setIncludePin(false);
+      announce('Settings imported.');
     }
   }} />;
   return <div className="settings-stack">
-    <div className="settings-intro"><h3>Save and share</h3><p>No sign-in, no account. Keep a backup or bring this board to another screen.</p></div>
-    <div className="saved-locally"><span><ShieldCheck size={23} /></span><div><strong>Saved on this browser</strong><p>Changes save automatically. Keep an export if you clear browser storage or use a private window.</p></div><Check size={19} /></div>
-    {!config.no_pin && <label className="privacy-choice"><input type="checkbox" checked={includePin} onChange={event => { setLink(''); setIncludePin(event.target.checked); }} />Include my precise pin and nearby ride settings in this link</label>}
-    <div className="share-option"><div><span className="share-option-icon"><Copy size={22} /></span><div><h3>Open on another display</h3><p>Copy a link, open it on your lobby screen, and enter display mode.</p></div></div><button className="primary-button" onClick={() => void copyLink()}><Copy size={16} />Copy display link</button></div>
-    <div className="notice-box"><MapPin size={18} /><span>Anyone with the link can see stops and routes, which may reveal your area. We leave out your label and destination text. Copies cannot be recalled.</span></div>
-    {link && <label className="stacked-label">Display link<textarea aria-label="Display link" value={link} readOnly rows={3} onFocus={event => event.target.select()} /></label>}
-    <div className="share-option"><div><span className="share-option-icon"><Download size={22} /></span><div><h3>Keep a settings backup</h3><p>Download a small JSON file with your board settings, including your label, filters and any pin.</p></div></div><button className="secondary-button" onClick={() => { try { exportConfig(config); announce('Settings exported. Keep your backup somewhere safe.'); } catch { announce('Settings could not be exported in this browser.', true); } }}><Download size={16} />Export settings</button></div>
-    <section className="import-section"><div className="settings-section-title"><span><FileUp size={20} /><h3>Bring back a board</h3></span></div><p className="field-hint">Importing replaces the settings on this device. Export your current board first if you’d like to keep it.</p><input type="file" ref={fileInput} className="sr-only" accept=".json,application/json" aria-label="Import settings file" onChange={async event => { const file = event.target.files?.[0]; if (!file) return; if (file.size > 16384) { announce('Settings files must be 16 KiB or smaller.', true); return; } applyImport(await file.text()); event.target.value = ''; }} /><button className="secondary-button" onClick={() => fileInput.current?.click()}><FileUp size={16} />Choose settings file</button><label className="stacked-label import-paste">Or paste settings JSON<textarea aria-label="Settings JSON" value={importText} onChange={event => setImportText(event.target.value)} placeholder={'{ "version": 1, ... }'} rows={4} maxLength={16384} /></label><button className="secondary-button" disabled={!importText.trim()} onClick={() => applyImport(importText)}>Import settings <ArrowRight size={16} /></button></section>
+    <section className="share-settings">
+      <h3>Share this display</h3>
+      <p>The address bar updates as you edit. Anyone with the link can see your stops, routes, display settings and data mode. Stops can reveal your area.</p>
+      <p>Your label, typed destinations, pin and nearby ride searches stay out of the address bar.</p>
+      {!config.no_pin && <label className="privacy-choice">
+        <input type="checkbox" checked={includePin} onChange={event => { announce(''); setManualLink(''); setIncludePin(event.target.checked); }} />
+        Include my precise pin and nearby ride settings in this copy
+      </label>}
+      <button className="secondary-button" onClick={() => void copyLink()}><Copy size={16} />{includePin ? 'Copy link with pin' : 'Copy display link'}</button>
+      {manualLink && <label className="stacked-label">Display link<textarea readOnly value={manualLink} rows={3} onFocus={event => event.target.select()} /></label>}
+    </section>
+    <details className="board-backup">
+      <summary>Back up or restore settings</summary>
+      <p>JSON backups include your label, filters and any pin. Restoring a backup replaces this board after review.</p>
+      <div className="backup-actions">
+        <button className="secondary-button" onClick={() => {
+          try { exportConfig(config); announce('Settings exported. Keep your backup somewhere safe.'); }
+          catch { announce('Settings could not be exported in this browser.', true); }
+        }}><Download size={16} />Export settings</button>
+        <input type="file" ref={fileInput} hidden accept=".json,application/json" aria-label="Import settings file" onChange={async event => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (!file) return;
+          if (file.size > MAX_CONFIG_BYTES) { announce('Settings files must be 16 KiB or smaller.', true); return; }
+          try { applyImport(await file.text()); }
+          catch { announce('Couldn’t read that file. Choose another backup.', true); }
+        }} />
+        <button className="secondary-button" onClick={() => fileInput.current?.click()}><FileUp size={16} />Choose settings file</button>
+      </div>
+      <label className="stacked-label">Or paste settings JSON<textarea aria-label="Settings JSON" value={importText} onChange={event => setImportText(event.target.value)} rows={4} maxLength={MAX_CONFIG_BYTES} /></label>
+      <button className="secondary-button" disabled={!importText.trim()} onClick={() => applyImport(importText)}>Import settings <ArrowRight size={16} /></button>
+    </details>
     <div className="reset-section"><div><strong>Start a fresh board</strong><p>Erase the saved board, mode and map permission in this browser.</p></div>{resetArmed ? <div className="reset-actions"><button className="text-button" onClick={() => setResetArmed(false)}>Cancel</button><button className="danger-button" onClick={clearBoard}>Confirm reset</button></div> : <button className="text-button danger-text" onClick={() => setResetArmed(true)}>Reset this device</button>}</div>
   </div>;
 }

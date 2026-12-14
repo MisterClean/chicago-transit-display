@@ -35,7 +35,7 @@ export default function App() {
   }, [needsLocation, theme]);
 
   if (data.pending) return <main className="import-page">
-    <ImportReview board={data.pending} mode={data.linkMode} finish={data.reviewLink} />
+    <ImportReview key={window.location.hash} currentLabel={needsLocation ? undefined : data.config.label} {...data.pending} finish={data.reviewLink} />
   </main>;
   if (needsLocation) return <Onboarding {...data} />;
   return <Display data={data} />;
@@ -107,9 +107,16 @@ function Display({ data }: { data: ReturnType<typeof useBoard> }) {
   }
 
   return <div className={`app-shell${kiosk ? ' kiosk-mode' : ''}${portrait ? ' portrait-layout' : ''}${!config.preferences.show_map ? ' map-hidden' : ''}`} style={{ '--text-scale': config.preferences.text_scale } as CSSProperties}>
-    <a inert={setupOpen || infoOpen} className="skip-link" href="#mobility-board">Skip to mobility board</a>
+    <a inert={setupOpen || infoOpen} className="skip-link" href="#mobility-board" onClick={event => {
+      event.preventDefault();
+      document.getElementById('mobility-board')?.focus();
+    }}>Skip to mobility board</a>
     <main inert={setupOpen || infoOpen} id="mobility-board" tabIndex={-1} className="main-content">
       <StationHeader config={config} now={now} />
+      {(data.saveWarning || data.linkWarning) && <div className="connection-banner" role="status">
+        <TriangleAlert size={17} /><span>{data.saveWarning || data.linkWarning}</span>
+        {data.linkWarning && !data.saveWarning && <button className="text-button" onClick={data.dismissLinkWarning}>Dismiss</button>}
+      </div>}
       {(!online || error) && <div className="connection-banner" role="status"><WifiOff size={17} /><span>{!online ? 'You’re offline. Saved settings are safe; old availability will expire automatically.' : error}</span><button className="text-button" onClick={refresh} disabled={!online}>Try again <RefreshCw size={14} /></button></div>}
 
       <div className="dashboard-layout">
@@ -139,7 +146,7 @@ function Display({ data }: { data: ReturnType<typeof useBoard> }) {
       </div>
     </footer>
 
-    {setupOpen && <SetupPanel geocoding={data.geocoding} config={config} setConfig={setConfig} catalog={catalog} providers={providers} mode={mode} setMode={setMode} onClose={closeSetup} onDisplay={() => void toggleKiosk()} />}
+    {setupOpen && <SetupPanel saveWarning={data.saveWarning} geocoding={data.geocoding} config={config} setConfig={setConfig} catalog={catalog} providers={providers} mode={mode} setMode={setMode} onClose={closeSetup} onDisplay={() => void toggleKiosk()} />}
     {infoOpen && <AboutDialog catalogVersion={catalog.version} onClose={closeAbout} attributions={board?.attributions ?? []} mode={mode} />}
     {notice && <div className="toast" role="status"><Check size={18} />{notice}</div>}
   </div>;
@@ -165,7 +172,7 @@ function AboutDialog({ onClose, attributions, mode, catalogVersion }: { catalogV
   return <div className="dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
     <section ref={dialogRef} tabIndex={-1} className="about-dialog" role="dialog" aria-modal="true" aria-labelledby="about-title">
       <span className="dialog-eyebrow">Data sources</span><h2 id="about-title">Chicago transit display</h2>
-      <p>An open-source neighborhood mobility board for Chicago. No account required. Your saved configuration stays in this browser. This app is not made or endorsed by CTA.</p>
+      <p>An open-source neighborhood mobility board for Chicago. No account required. This browser saves your full board. Copy the link in your address bar to share your stops and display settings. This app is not made or endorsed by CTA.</p>
       {mode === 'demo' && <div className="notice-box"><TriangleAlert size={18} /><span>You’re viewing a demonstration. All arrivals and vehicle availability on this board are sample data.</span></div>}
       <h3>Data & mapping</h3>
       <p>Data provided by Chicago Transit Authority. CTA stop locations and route paths are included. Live arrivals and bus and train positions use CTA GTFS Realtime. The map hides positions after 90 seconds. Published GTFS schedules are used when realtime is not configured. Times and availability are estimates. Check the operator before travel.</p>
@@ -184,7 +191,7 @@ function AboutDialog({ onClose, attributions, mode, catalogVersion }: { catalogV
       <h3>Chicago data notice</h3><p>{chicagoDataDisclaimer}</p>
       <p className="source-links"><a href="https://www.chicago.gov/city/en/narr/foia/data_disclaimer.html" target="_blank" rel="noreferrer">City of Chicago data terms</a><a href="/data-notices.html" target="_blank" rel="noreferrer">Data notices</a></p>
       <h3>Your location & privacy</h3>
-      <p>Your browser stores the board. The server counts service activity without tracking visitors. Shared stops can suggest a location, and a link can include your pin if you choose. Backups include your label. <a href="/privacy.html" target="_blank" rel="noreferrer">Privacy and data choices</a></p>
+      <p>The address bar updates automatically. Stops and routes can reveal your area. Your label, typed destinations, pin and ride searches stay out of the address bar. You can copy a separate link with your pin under Customize → Share. Backups include your label and pin. <a href="/privacy.html" target="_blank" rel="noreferrer">Privacy and data choices</a></p>
       <p>GPS is requested only when you choose “Use my location.” Nearby vehicle searches send your chosen coordinates to this app’s server. Map requests send the viewed area and your IP address to the map provider. Address search sends the text you submit through this app’s server to Geocodio, when configured. The app does not keep address or vehicle location histories.</p>
       <p className="source-links"><a href="https://www.geocod.io/terms-of-use" target="_blank" rel="noreferrer">Geocodio terms</a><a href="https://www.geocod.io/data-sources" target="_blank" rel="noreferrer">Geocodio data sources</a><a href="https://www.geocod.io/gdpr" target="_blank" rel="noreferrer">Geocodio privacy</a><a href="https://protomaps.com/legal" target="_blank" rel="noreferrer">Protomaps terms</a></p>
       <button className="primary-button" onClick={onClose}>Back to the board <ArrowRight size={17} /></button>
