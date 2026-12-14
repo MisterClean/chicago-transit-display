@@ -5,7 +5,7 @@ use crate::{
     service::{AppState, active},
 };
 use axum::http::StatusCode;
-use chrono::{DateTime, NaiveDate, Utc};
+use jiff::{Timestamp, civil::Date};
 use serde::Serialize;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
@@ -285,7 +285,7 @@ struct Health {
 }
 
 impl Health {
-    async fn check_feeds(&mut self, state: &AppState, now: DateTime<Utc>) {
+    async fn check_feeds(&mut self, state: &AppState, now: Timestamp) {
         let demanded = state.settings.gtfs_rt_key.is_some()
             && state.settings.cta_budget > 0
             && active(state.demand.lock().await.cta, now);
@@ -319,14 +319,14 @@ impl Health {
     }
 }
 
-fn summary(date: NaiveDate, day: &Day) -> serde_json::Value {
+fn summary(date: Date, day: &Day) -> serde_json::Value {
     serde_json::json!({"type":"board_day","v":1,"day":date,"counts":day})
 }
 
 /// Sample without a public metrics route or an external monitoring client.
 pub(crate) async fn observe(state: AppState) -> Result<(), crate::schedule::Error> {
     let mut health = Health::default();
-    let mut day = Utc::now().date_naive();
+    let mut day = jiff::tz::TimeZone::UTC.to_datetime(Timestamp::now()).date();
     let mut tick = tokio::time::interval(Duration::from_secs(60));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     tick.tick().await;
@@ -334,8 +334,8 @@ pub(crate) async fn observe(state: AppState) -> Result<(), crate::schedule::Erro
     let mut purge_due = Instant::now();
     loop {
         tick.tick().await;
-        let now = Utc::now();
-        let today = now.date_naive();
+        let now = Timestamp::now();
+        let today = jiff::tz::TimeZone::UTC.to_datetime(now).date();
         let (previous, failures, errors) = state.metrics.minute(today != day);
         if let Some(previous) = previous {
             if state.settings.daily_summary {
@@ -432,7 +432,10 @@ mod tests {
         assert_eq!(day.upgrade_rejections, 1);
         assert_eq!(day.http_errors[Endpoint::Other as usize].server_errors, 1);
         assert_eq!(day.http_errors[Endpoint::Stream as usize].rate_limited, 1);
-        let record = summary(Utc::now().date_naive(), &day);
+        let record = summary(
+            jiff::tz::TimeZone::UTC.to_datetime(Timestamp::now()).date(),
+            &day,
+        );
         fn numeric(value: &serde_json::Value) -> bool {
             match value {
                 serde_json::Value::Object(fields) => fields.values().all(numeric),

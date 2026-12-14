@@ -87,7 +87,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if places.len() < 5000 || places.windows(2).any(|pair| pair[0].id == pair[1].id) {
         return Err("Catalog is incomplete or contains duplicate IDs".into());
     }
-    let date = chrono::Utc::now().format("%Y-%m-%d");
+    let date = jiff::tz::TimeZone::UTC
+        .to_datetime(jiff::Timestamp::now())
+        .date();
     let catalog = Catalog {
         version: format!("chicago-{date}"),
         places,

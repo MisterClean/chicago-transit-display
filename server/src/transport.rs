@@ -1,3 +1,4 @@
+use jiff::Timestamp;
 use reqwest::{Client, Url};
 use serde_json::Value;
 use std::time::Duration;
@@ -65,6 +66,14 @@ pub fn client() -> Result<Client, reqwest::Error> {
         .build()
 }
 
+fn retry_after_seconds(value: &str, now: Timestamp) -> Option<u64> {
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(seconds.clamp(1, 86400));
+    }
+    let at = jiff::fmt::rfc2822::parse(value).ok()?.timestamp();
+    Some((at.as_second() - now.as_second()).clamp(1, 86400) as u64)
+}
+
 pub async fn bytes(client: &Client, url: Url, max_bytes: usize) -> Result<Vec<u8>, FeedError> {
     if !allowed_url(&url) {
         return Err(FeedError::invalid());
@@ -78,17 +87,10 @@ pub async fn bytes(client: &Client, url: Url, max_bytes: usize) -> Result<Vec<u8
             .headers()
             .get("retry-after")
             .and_then(|v| v.to_str().ok())
-            .and_then(|v| {
-                v.parse::<u64>().ok().or_else(|| {
-                    chrono::DateTime::parse_from_rfc2822(v).ok().map(|time| {
-                        (time.timestamp() - chrono::Utc::now().timestamp()).max(1) as u64
-                    })
-                })
-            });
+            .and_then(|v| retry_after_seconds(v, Timestamp::now()));
         return Err(FeedError {
             message: "The provider is temporarily unavailable or its credentials need attention.",
             retry_after_s: retry
-                .map(|s| s.clamp(1, 86400))
                 .or_else(|| matches!(response.status().as_u16(), 401 | 403).then_some(3600)),
         });
     }
@@ -110,6 +112,20 @@ pub async fn bytes(client: &Client, url: Url, max_bytes: usize) -> Result<Vec<u8
 
 pub async fn json(client: &Client, url: Url, max_bytes: usize) -> Result<Value, FeedError> {
     serde_json::from_slice(&bytes(client, url, max_bytes).await?).map_err(|_| FeedError::invalid())
+}
+
+#[test]
+fn retry_after_accepts_http_dates_and_bounds_delays() {
+    let now = "2026-09-16T12:00:00Z".parse().unwrap();
+    for (value, expected) in [
+        ("Wed, 16 Sep 2026 12:00:45 GMT", Some(45)),
+        ("Wed, 16 Sep 2026 11:59:00 GMT", Some(1)),
+        ("15", Some(15)),
+        ("999999", Some(86400)),
+        ("invalid", None),
+    ] {
+        assert_eq!(retry_after_seconds(value, now), expected, "{value}");
+    }
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! Only a validated candidate can replace an operator's active edition.
 use super::{Error, Feed, Operator, ScheduleInfo, import};
 use crate::{catalog, service::AppState};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use reqwest::{Client, StatusCode, header};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -29,7 +29,7 @@ pub fn build_database(
     path: &Path,
     operator: Operator,
     reader: impl Read + Seek,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), Error> {
     let mut db = Connection::open(path)?;
     import::build(&mut db, reader, operator, &catalog::load()?)?;
@@ -38,11 +38,11 @@ pub fn build_database(
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         })?;
     let info = ScheduleInfo {
-        version: format!("{}-{}", operator.name(), now.timestamp_micros()),
+        version: format!("{}-{}", operator.name(), now.as_microsecond()),
         imported_at: now,
         coverage_start: first.parse()?,
         coverage_end: last.parse()?,
-        valid_until: DateTime::from_timestamp(until, 0).ok_or("invalid coverage")?,
+        valid_until: Timestamp::from_second(until)?,
     };
     db.execute_batch("CREATE TABLE edition(operator TEXT,info TEXT)")?;
     db.execute(
@@ -56,7 +56,7 @@ impl Candidate<Staged> {
         dir: &Path,
         operator: Operator,
         reader: impl Read + Seek,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Self, Error> {
         fs::create_dir_all(dir)?;
         let file = NamedTempFile::new_in(dir)?;
@@ -69,7 +69,7 @@ impl Candidate<Staged> {
     }
     pub fn validate(
         self,
-        now: DateTime<Utc>,
+        now: Timestamp,
         min_stops: usize,
         min_calls: usize,
     ) -> Result<Candidate<Validated>, Error> {
@@ -111,7 +111,7 @@ pub fn install(
     operator: Operator,
     reader: impl Read + Seek,
 ) -> Result<Arc<Feed>, Error> {
-    let now = Utc::now();
+    let now = Timestamp::now();
     Candidate::build(dir, operator, reader, now)?.install(dir)
 }
 impl Candidate<Staged> {
@@ -120,7 +120,7 @@ impl Candidate<Staged> {
             Operator::Cta => 1000,
             Operator::Metra => 50,
         };
-        self.validate(Utc::now(), stops, 1000)?.publish(dir)
+        self.validate(Timestamp::now(), stops, 1000)?.publish(dir)
     }
 }
 #[derive(Default, Deserialize, Serialize)]
@@ -141,8 +141,8 @@ async fn check(state: &AppState, client: &Client, dir: &Path, op: Operator) -> R
     let edition = state.cache.read().await.schedules.0.get(&op).cloned();
     let usable = edition
         .as_ref()
-        .is_some_and(|f| f.info.version == old.edition && f.covers(Utc::now()));
-    let now = Utc::now().timestamp();
+        .is_some_and(|f| f.info.version == old.edition && f.covers(Timestamp::now()));
+    let now = Timestamp::now().as_second();
     if usable && (0..86400).contains(&(now - old.checked)) {
         return Ok(());
     }

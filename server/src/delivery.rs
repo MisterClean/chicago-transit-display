@@ -11,8 +11,8 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use chrono::Utc;
 use flate2::{Compression, write::GzEncoder};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -72,7 +72,7 @@ struct Live<'a> {
 #[derive(Serialize)]
 struct Frame<'a> {
     seq: u64,
-    server_time: chrono::DateTime<Utc>,
+    server_time: Timestamp,
     next_poll_after_s: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     metadata: Option<Metadata<'a>>,
@@ -201,7 +201,7 @@ async fn update(
     stream: bool,
 ) -> Result<Update, StatusCode> {
     let board = state
-        .board(query, Utc::now())
+        .board(query, Timestamp::now())
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     tokio::task::spawn_blocking(move || encode(board, &old, seq, stream))
@@ -525,7 +525,7 @@ mod tests {
 
     #[test]
     fn only_changed_sections_cross_the_wire_and_removed_positions_are_explicit() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let board = |pos, state| {
             let mut card = BoardCard::placeholder("first", None);
             card.state = state;

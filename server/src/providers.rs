@@ -1,5 +1,5 @@
 use crate::{domain::*, transport::FeedError};
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -36,16 +36,16 @@ fn count(value: &Value) -> Option<u32> {
         .map(|n| n as u32)
 }
 
-fn source_time(value: &Value, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+fn source_time(value: &Value, now: Timestamp) -> Option<Timestamp> {
     integer(value)
-        .and_then(|s| DateTime::from_timestamp(s, 0))
-        .filter(|t| *t <= now + Duration::seconds(30))
+        .and_then(|s| Timestamp::from_second(s).ok())
+        .filter(|t| *t <= now + SignedDuration::from_secs(30))
 }
 fn required(value: &Value) -> Result<String, FeedError> {
     text(value).ok_or_else(FeedError::invalid)
 }
 
-pub fn gbfs_meta(root: &Value, now: DateTime<Utc>) -> Result<(DateTime<Utc>, u64), FeedError> {
+pub fn gbfs_meta(root: &Value, now: Timestamp) -> Result<(Timestamp, u64), FeedError> {
     if !root["version"]
         .as_str()
         .is_some_and(|v| v.starts_with("2."))
@@ -128,7 +128,7 @@ pub struct StationSnapshot {
 pub fn parse_station_status(
     root: &Value,
     types: &HashMap<String, String>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<HashMap<String, StationSnapshot>, FeedError> {
     let (source, _) = gbfs_meta(root, now)?;
     let records = root["data"]["stations"]
@@ -194,7 +194,7 @@ pub fn parse_station_status(
 pub fn parse_vehicles(
     root: &Value,
     types: &HashMap<String, String>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Vec<Vehicle>, FeedError> {
     let (source, _) = gbfs_meta(root, now)?;
     let records = root["data"]["bikes"]

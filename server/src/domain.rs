@@ -1,4 +1,4 @@
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -103,11 +103,11 @@ pub enum CardState {
 /// A departure carries exactly one clock. Keep both v1 JSON keys for existing displays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EventTime {
-    Prediction(DateTime<Utc>),
-    Schedule(DateTime<Utc>),
+    Prediction(Timestamp),
+    Schedule(Timestamp),
 }
 impl EventTime {
-    pub fn instant(self) -> DateTime<Utc> {
+    pub fn instant(self) -> Timestamp {
         match self {
             Self::Prediction(t) | Self::Schedule(t) => t,
         }
@@ -135,33 +135,28 @@ pub enum EventKind {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Freshness {
-    pub fetched_at: DateTime<Utc>,
+    pub fetched_at: Timestamp,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub source_observed_at: Option<DateTime<Utc>>,
-    pub stale_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub source_observed_at: Option<Timestamp>,
+    pub stale_at: Timestamp,
+    pub expires_at: Timestamp,
     pub state: Age,
 }
 impl Freshness {
-    pub fn new(
-        now: DateTime<Utc>,
-        source: Option<DateTime<Utc>>,
-        stale_s: i64,
-        expire_s: i64,
-    ) -> Self {
+    pub fn new(now: Timestamp, source: Option<Timestamp>, stale_s: i64, expire_s: i64) -> Self {
         // A provider timestamp cannot extend the time we trust a response.
         let basis = source.unwrap_or(now).min(now);
         let mut value = Self {
             fetched_at: now,
             source_observed_at: source,
-            stale_at: basis + Duration::seconds(stale_s),
-            expires_at: basis + Duration::seconds(expire_s),
+            stale_at: basis + SignedDuration::from_secs(stale_s),
+            expires_at: basis + SignedDuration::from_secs(expire_s),
             state: Age::Fresh,
         };
         value.update(now);
         value
     }
-    pub fn update(&mut self, now: DateTime<Utc>) {
+    pub fn update(&mut self, now: Timestamp) {
         self.state = if now >= self.expires_at {
             Age::Unavailable
         } else if now >= self.stale_at {
@@ -261,13 +256,7 @@ impl BoardCard {
         self.state = state;
         self.message = Some(message.into());
     }
-    pub fn observation(
-        &mut self,
-        mut fresh: Freshness,
-        now: DateTime<Utc>,
-        empty: bool,
-        failed: bool,
-    ) {
+    pub fn observation(&mut self, mut fresh: Freshness, now: Timestamp, empty: bool, failed: bool) {
         fresh.update(now);
         self.state = match fresh.state {
             Age::Unavailable => CardState::Unavailable,
@@ -432,7 +421,7 @@ pub struct BoardResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transit_positions: Option<PositionSnapshot>,
     pub schema_version: u8,
-    pub server_time: DateTime<Utc>,
+    pub server_time: Timestamp,
     pub next_poll_after_s: u32,
     pub catalog_version: String,
     pub cards: Vec<BoardCard>,

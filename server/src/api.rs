@@ -21,7 +21,7 @@ use axum::{
     http::{HeaderMap, header},
     middleware::{self, Next},
 };
-use chrono::Utc;
+use jiff::Timestamp;
 use std::{
     collections::HashMap,
     net::{IpAddr, SocketAddr},
@@ -119,7 +119,7 @@ async fn not_found() -> Response {
 async fn capabilities(State(state): State<AppState>) -> Json<Value> {
     let cache = state.cache.read().await;
     Json(
-        json!({"schema_version":1,"delivery":1,"catalog_version":cache.catalog.data.version,"providers":state.providers(&cache, Utc::now()),"geocoding":state.settings.geocodio_key.is_some() && state.settings.geocode_budget>0,"limits":{"max_cards":MAX_CARDS,"max_radius_m":2000}}),
+        json!({"schema_version":1,"delivery":1,"catalog_version":cache.catalog.data.version,"providers":state.providers(&cache, Timestamp::now()),"geocoding":state.settings.geocodio_key.is_some() && state.settings.geocode_budget>0,"limits":{"max_cards":MAX_CARDS,"max_radius_m":2000}}),
     )
 }
 async fn catalog(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -197,7 +197,7 @@ async fn board(
     if let Err(message) = query.validate() {
         return error(StatusCode::BAD_REQUEST, message);
     }
-    match state.board(query, Utc::now()).await {
+    match state.board(query, Timestamp::now()).await {
         Ok(data) => {
             state.metrics.count(crate::metrics::Count::Legacy);
             Json(data).into_response()

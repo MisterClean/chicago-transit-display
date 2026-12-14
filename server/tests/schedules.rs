@@ -1,16 +1,21 @@
-use chrono::{DateTime, NaiveDate, Utc};
+use jiff::{SignedDuration, Timestamp, civil::Date};
 use near_and_next_server::{
     domain::*,
-    schedule::{Feed, ImportState, Operator, ScheduleStore, refresh::Candidate, service_start},
+    quota,
+    schedule::{
+        Feed, ImportState, Operator, ScheduleInfo, ScheduleStore, refresh::Candidate, service_start,
+    },
     service::{AppState, Settings},
 };
 use std::{
     collections::HashMap,
+    fs,
     io::{Cursor, Write},
+    sync::Arc,
 };
 use zip::write::SimpleFileOptions;
 
-fn instant(raw: &str) -> DateTime<Utc> {
+fn instant(raw: &str) -> Timestamp {
     raw.parse().unwrap()
 }
 fn archive(overrides: &[(&str, &str)]) -> Cursor<Vec<u8>> {
@@ -56,11 +61,7 @@ fn archive(overrides: &[(&str, &str)]) -> Cursor<Vec<u8>> {
     }
     writer.finish().unwrap()
 }
-fn edition(
-    dir: &std::path::Path,
-    overrides: &[(&str, &str)],
-    at: DateTime<Utc>,
-) -> std::sync::Arc<Feed> {
+fn edition(dir: &std::path::Path, overrides: &[(&str, &str)], at: Timestamp) -> Arc<Feed> {
     Candidate::build(dir, Operator::Cta, archive(overrides), at)
         .unwrap()
         .validate(at, 1, 1)
@@ -96,6 +97,70 @@ fn card(store: &ScheduleStore, at: &str) -> BoardCard {
     card
 }
 #[test]
+fn existing_schedule_metadata_round_trips_without_a_schema_change() {
+    let stored = serde_json::json!({
+        "version": "cta-1789560000123456",
+        "imported_at": "2026-09-16T12:00:00.123456Z",
+        "coverage_start": "2026-01-01",
+        "coverage_end": "2026-12-31",
+        "valid_until": "2027-01-01T07:10:01Z"
+    });
+    let info: ScheduleInfo = serde_json::from_value(stored.clone()).unwrap();
+    assert_eq!(serde_json::to_value(info).unwrap(), stored);
+}
+
+#[tokio::test]
+async fn recovery_restores_departures_and_the_shared_cta_budget() {
+    let backup = tempfile::tempdir().unwrap();
+    let at = instant("2026-09-16T12:00:00Z");
+    let files = ["cta.sqlite", "usage.sqlite"];
+    let version = {
+        let original = tempfile::tempdir().unwrap();
+        let version = edition(original.path(), &[], at).info.version.clone();
+        let delay = quota::reserve(original.path().to_owned(), "cta", 1, 0)
+            .await
+            .unwrap();
+        assert_eq!(delay, 0);
+        // Both databases are closed before the offline snapshot.
+        for name in files {
+            fs::copy(original.path().join(name), backup.path().join(name)).unwrap();
+        }
+        version
+    };
+
+    let restored = tempfile::tempdir().unwrap();
+    for name in files {
+        fs::copy(backup.path().join(name), restored.path().join(name)).unwrap();
+    }
+    let feed = Feed::open(&restored.path().join("cta.sqlite"), Operator::Cta).unwrap();
+    assert_eq!(feed.info.version, version);
+    assert!(feed.covers(at));
+    let store = ScheduleStore([(Operator::Cta, Arc::new(feed))].into());
+    let departures = card(&store, "2026-09-16T15:00:00Z");
+    assert_eq!(departures.events.len(), 1);
+    assert_eq!(
+        departures.events[0].time,
+        EventTime::Schedule(instant("2026-09-16T15:20:00Z"))
+    );
+    let delay = quota::reserve(restored.path().to_owned(), "cta_positions", 1, 0)
+        .await
+        .unwrap();
+    assert!(delay > 0, "arrivals already spent the shared budget");
+}
+
+#[tokio::test]
+async fn recovery_with_zero_budget_keeps_both_cta_feeds_paused_without_a_ledger() {
+    let restored = tempfile::tempdir().unwrap();
+    for feed in ["cta", "cta_positions"] {
+        let delay = quota::reserve(restored.path().to_owned(), feed, 0, 0)
+            .await
+            .unwrap();
+        assert!(delay > 0);
+    }
+    assert!(!restored.path().join("usage.sqlite").try_exists().unwrap());
+}
+
+#[test]
 fn midnight_uses_previous_service_day_and_stop_headsign() {
     let store = fixture(&[]);
     // September 17 is a removed weekday service, but September 16's 25:10 still runs.
@@ -112,7 +177,10 @@ fn midnight_uses_previous_service_day_and_stop_headsign() {
     assert!(e.id.contains("2026-09-16"));
     assert!(e.freshness.source_observed_at.is_none());
     assert_eq!(
-        (e.freshness.expires_at - instant("2026-09-17T05:50:00Z")).num_minutes(),
+        e.freshness
+            .expires_at
+            .duration_since(instant("2026-09-17T05:50:00Z"))
+            .as_mins(),
         30
     );
 }
@@ -138,8 +206,8 @@ fn exceptions_pickup_rules_filters_and_parent_station_mapping() {
 }
 #[test]
 fn gtfs_dst_uses_noon_minus_twelve_elapsed_hours() {
-    let spring: NaiveDate = "2026-03-08".parse().unwrap();
-    let fall: NaiveDate = "2026-11-01".parse().unwrap();
+    let spring: Date = "2026-03-08".parse().unwrap();
+    let fall: Date = "2026-11-01".parse().unwrap();
     assert_eq!(service_start(spring), instant("2026-03-08T05:00:00Z"));
     assert_eq!(service_start(fall), instant("2026-11-01T06:00:00Z"));
 }
@@ -353,7 +421,7 @@ async fn publication_preserves_previous_readers_and_failed_validation_preserves_
         previous.info.version
     );
     state.demand.lock().await.divvy = Some(at);
-    let replacement = edition(root, &[], at + chrono::Duration::seconds(1));
+    let replacement = edition(root, &[], at + SignedDuration::from_secs(1));
     state
         .install(Operator::Cta, replacement.clone())
         .await
@@ -395,21 +463,21 @@ fn binary_trip_updates_join_direction_pickup_and_delay_to_the_correct_call() {
     assert_eq!(events[1].destination, "Loop");
     assert_eq!(
         events[0].freshness.source_observed_at,
-        Some(now - chrono::Duration::seconds(10))
+        Some(now - SignedDuration::from_secs(10))
     );
     assert_eq!(
         events[0].time,
-        EventTime::Prediction(now + chrono::Duration::minutes(3))
+        EventTime::Prediction(now + SignedDuration::from_mins(3))
     );
     assert_eq!(
         events[1].time,
-        EventTime::Prediction(now + chrono::Duration::minutes(21))
+        EventTime::Prediction(now + SignedDuration::from_mins(21))
     );
     assert!(
         near_and_next_server::gtfs_realtime::snapshot(
             wire,
             feed,
-            now + chrono::Duration::minutes(3)
+            now + SignedDuration::from_mins(3)
         )
         .is_err()
     );
@@ -440,7 +508,7 @@ fn corrupt_active_edition_and_failed_publish_preserve_the_last_good_backup() {
     let root = directory.path();
     let at = instant("2026-09-16T15:00:00Z");
     let first = edition(root, &[], at);
-    let second = edition(root, &[], at + chrono::Duration::seconds(1));
+    let second = edition(root, &[], at + SignedDuration::from_secs(1));
     let invalid_parent = root.join("cta.sqlite").join("not-a-directory");
     let candidate = Candidate::build(root, Operator::Cta, archive(&[]), at)
         .unwrap()
@@ -458,7 +526,7 @@ fn corrupt_active_edition_and_failed_publish_preserve_the_last_good_backup() {
     let corrupt = tempfile::NamedTempFile::new_in(root).unwrap();
     corrupt.persist(root.join("cta.sqlite")).unwrap();
     assert!(Feed::open(&root.join("cta.sqlite"), Operator::Cta).is_err());
-    let replacement = edition(root, &[], at + chrono::Duration::seconds(2));
+    let replacement = edition(root, &[], at + SignedDuration::from_secs(2));
     assert_eq!(
         Feed::open(&root.join("cta.previous.sqlite"), Operator::Cta)
             .unwrap()
