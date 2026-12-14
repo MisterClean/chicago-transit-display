@@ -1,7 +1,7 @@
 //! Stream allowlisted GTFS columns into a private SQLite transaction.
 use super::{Error, Operator, service_start};
 use crate::domain::{Catalog, route_color, route_name};
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use rusqlite::{Connection, functions::FunctionFlags, params_from_iter};
 use std::{
     collections::HashSet,
@@ -79,14 +79,14 @@ pub fn build(
             .map_err(|e| rusqlite::Error::UserFunctionError(Box::new(e)))
     })?;
     db.create_scalar_function("iso", 1, flags, |c| {
-        NaiveDate::parse_from_str(&c.get::<String>(0)?, "%Y%m%d")
+        Date::strptime("%Y%m%d", c.get::<String>(0)?)
             .map(|d| d.to_string())
             .map_err(|e| rusqlite::Error::UserFunctionError(Box::new(e)))
     })?;
     db.create_scalar_function("service_start", 1, flags, |c| {
         c.get::<String>(0)?
             .parse()
-            .map(|d| service_start(d).timestamp())
+            .map(|d| service_start(d).as_second())
             .map_err(|e| rusqlite::Error::UserFunctionError(Box::new(e)))
     })?;
     db.create_scalar_function("route_label", 3, flags, move |c| {

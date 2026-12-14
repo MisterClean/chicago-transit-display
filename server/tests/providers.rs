@@ -1,5 +1,5 @@
 //! Synthetic contract fixtures: these are not captured rider or vehicle histories.
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use near_and_next_server::{
     domain::*,
     providers::*,
@@ -8,11 +8,11 @@ use near_and_next_server::{
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
-fn now() -> DateTime<Utc> {
+fn now() -> Timestamp {
     "2026-09-14T16:00:00Z".parse().unwrap()
 }
 fn gbfs(data: Value) -> Value {
-    json!({"version":"2.3","last_updated":now().timestamp(),"ttl":60,"data":data})
+    json!({"version":"2.3","last_updated":now().as_second(),"ttl":60,"data":data})
 }
 fn types() -> HashMap<String, String> {
     HashMap::from([
@@ -22,7 +22,7 @@ fn types() -> HashMap<String, String> {
     ])
 }
 fn station() -> Value {
-    json!({"station_id":"test-station","last_reported":now().timestamp(),"is_installed":1,"is_renting":1,"num_docks_available":5,"vehicle_types_available":[{"vehicle_type_id":"1","count":0},{"vehicle_type_id":"2","count":"4"},{"vehicle_type_id":"3","count":2}]})
+    json!({"station_id":"test-station","last_reported":now().as_second(),"is_installed":1,"is_renting":1,"num_docks_available":5,"vehicle_types_available":[{"vehicle_type_id":"1","count":0},{"vehicle_type_id":"2","count":"4"},{"vehicle_type_id":"3","count":2}]})
 }
 fn vehicle(id: &str) -> Value {
     json!({"bike_id":id,"vehicle_type_id":"2","lat":41.89,"lon":-87.635,"is_reserved":0,"is_disabled":0})
@@ -105,9 +105,9 @@ fn vehicles_require_positive_availability_type_and_undocked_status() {
 #[test]
 fn future_gbfs_timestamps_fail_and_expired_vehicle_positions_are_suppressed() {
     let mut root = gbfs(json!({"bikes":[vehicle("test")]}));
-    root["last_updated"] = json!((now() + Duration::hours(1)).timestamp());
+    root["last_updated"] = json!((now() + SignedDuration::from_hours(1)).as_second());
     assert!(parse_vehicles(&root, &types(), now()).is_err());
-    root["last_updated"] = json!((now() - Duration::seconds(120)).timestamp());
+    root["last_updated"] = json!((now() - SignedDuration::from_secs(120)).as_second());
     assert!(parse_vehicles(&root, &types(), now()).unwrap().is_empty());
 }
 #[test]
@@ -132,7 +132,7 @@ fn rail_prediction(id: &str, destination: &str, minutes: i64) -> TransitEvent {
         id: id.into(),
         route: "Brown".into(),
         destination: destination.into(),
-        time: EventTime::Prediction(now() + Duration::minutes(minutes)),
+        time: EventTime::Prediction(now() + SignedDuration::from_mins(minutes)),
         status: "normal",
         approaching: false,
         event_kind: EventKind::Arrival,
@@ -186,7 +186,7 @@ async fn shared_cta_failure_keeps_predictions_stale_until_expiry_and_preserves_d
     let expired = state
         .board(
             selection("cta:rail_station:40460"),
-            now() + Duration::seconds(181),
+            now() + SignedDuration::from_secs(181),
         )
         .await
         .unwrap();
@@ -196,7 +196,7 @@ async fn shared_cta_failure_keeps_predictions_stale_until_expiry_and_preserves_d
         .cache
         .write()
         .await
-        .cleanup(now() + Duration::seconds(181));
+        .cleanup(now() + SignedDuration::from_secs(181));
     assert!(
         state
             .cache
@@ -227,10 +227,10 @@ async fn different_stops_share_demand_and_it_expires_when_idle() {
         .cache
         .write()
         .await
-        .cleanup(now() + Duration::seconds(301));
+        .cleanup(now() + SignedDuration::from_secs(301));
     assert!(!near_and_next_server::service::active(
         state.demand.lock().await.cta,
-        now() + Duration::seconds(301)
+        now() + SignedDuration::from_secs(301)
     ));
 }
 
@@ -265,7 +265,7 @@ async fn nearest_vehicles_are_ranked_before_limit_and_disappearing_entities_are_
         CardState::Empty
     );
     let board = state
-        .board(query(), now() + Duration::seconds(121))
+        .board(query(), now() + SignedDuration::from_secs(121))
         .await
         .unwrap();
     assert_eq!(board.cards[0].state, CardState::Unavailable);
@@ -282,7 +282,7 @@ async fn stale_nearest_vehicle_cannot_hide_a_fresh_farther_vehicle() {
     let mut farther = vehicle("fresh-farther");
     farther["lat"] = json!(41.891);
     let mut stale = vehicle("stale-nearest");
-    stale["last_reported"] = json!((now() - Duration::seconds(95)).timestamp());
+    stale["last_reported"] = json!((now() - SignedDuration::from_secs(95)).as_second());
     {
         let mut cache = state.cache.write().await;
         cache.vehicles = parse_vehicles(&gbfs(json!({"bikes":[stale,farther]})), &types(), now())

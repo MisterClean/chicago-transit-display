@@ -23,7 +23,7 @@ fn reserve_sync(
     let mut db = Connection::open(dir.join("usage.sqlite"))?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS attempt(source TEXT NOT NULL,at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS history ON attempt(source,at)")?;
     let t = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let now = chrono::Utc::now().timestamp();
+    let now = jiff::Timestamp::now().as_second();
     t.execute("DELETE FROM attempt WHERE at<=?", [now - 86400])?;
     // Both CTA feeds spend the same key's budget. Spacing is per feed.
     let sibling = match source {
@@ -58,7 +58,7 @@ pub(crate) async fn purge(dir: PathBuf) -> Result<(), Error> {
         }
         Connection::open(path)?.execute(
             "DELETE FROM attempt WHERE at<=?",
-            [chrono::Utc::now().timestamp() - 86400],
+            [jiff::Timestamp::now().as_second() - 86400],
         )?;
         Ok(())
     })

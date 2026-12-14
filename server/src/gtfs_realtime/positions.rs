@@ -8,7 +8,7 @@ use crate::{
     service::{AppState, Places, active},
     transport::{self, FeedError},
 };
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use prost::Message;
 use reqwest::Url;
 use std::{collections::HashMap, time::Duration};
@@ -43,7 +43,7 @@ struct Coordinates {
     bearing: Option<f32>,
 }
 
-fn decode(bytes: &[u8], now: DateTime<Utc>) -> Result<PositionSnapshot, FeedError> {
+fn decode(bytes: &[u8], now: Timestamp) -> Result<PositionSnapshot, FeedError> {
     let (header, entities) = envelope(bytes)?;
     let observed = observation_time(header.timestamp, now).ok_or_else(FeedError::invalid)?;
     let freshness = Freshness::new(now, Some(observed), 90, 120);
@@ -101,8 +101,8 @@ fn decode(bytes: &[u8], now: DateTime<Utc>) -> Result<PositionSnapshot, FeedErro
 
 // Ask the browser to check just after the next expected refresh. A poll just
 // before refresh can otherwise leave a display with a 90-second-old map.
-pub(crate) fn poll_in(snapshot: &PositionSnapshot, now: DateTime<Utc>, budget: u32) -> u32 {
-    let elapsed = (now - snapshot.freshness.fetched_at).num_seconds();
+pub(crate) fn poll_in(snapshot: &PositionSnapshot, now: Timestamp, budget: u32) -> u32 {
+    let elapsed = now.duration_since(snapshot.freshness.fetched_at).as_secs();
     let remaining = super::request_spacing(budget, true) - elapsed;
     if remaining < 0 {
         return 30;
@@ -116,7 +116,7 @@ pub(crate) fn for_board(
     snapshot: &PositionSnapshot,
     query: &BoardQuery,
     catalog: &Places,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Option<PositionSnapshot> {
     if snapshot.freshness.stale_at <= now {
         return None;
@@ -182,7 +182,7 @@ pub(crate) async fn collect(state: AppState, key: String) {
     url.query_pairs_mut().append_pair("key", &key);
     let mut failures = 0u32;
     loop {
-        if !active(state.demand.lock().await.positions, Utc::now()) {
+        if !active(state.demand.lock().await.positions, Timestamp::now()) {
             state.positions_wake.notified().await;
             continue;
         }
@@ -203,7 +203,7 @@ pub(crate) async fn collect(state: AppState, key: String) {
         }
         let started = tokio::time::Instant::now();
         let result = match transport::bytes(&state.client, url.clone(), 2_000_000).await {
-            Ok(bytes) => tokio::task::spawn_blocking(move || decode(&bytes, Utc::now()))
+            Ok(bytes) => tokio::task::spawn_blocking(move || decode(&bytes, Timestamp::now()))
                 .await
                 .unwrap_or_else(|_| Err(FeedError::invalid())),
             Err(error) => Err(error),
@@ -239,7 +239,7 @@ pub(crate) async fn collect(state: AppState, key: String) {
 mod tests {
     use super::*;
     use crate::{gtfs_realtime::FeedHeader, service::Settings};
-    use chrono::TimeDelta;
+    use jiff::SignedDuration;
     use serde_json::json;
 
     const TIMESTAMP: u64 = 1_800_000_000;
@@ -284,7 +284,7 @@ mod tests {
 
     #[test]
     fn accepts_only_recent_valid_observations_in_a_full_snapshot() {
-        let now = DateTime::from_timestamp(TIMESTAMP as i64, 0).unwrap();
+        let now = Timestamp::from_second(TIMESTAMP as i64).unwrap();
         let mut message = feed(vec![
             entity("train", "Brn", TIMESTAMP, 41.94),
             entity("bus", "77", TIMESTAMP - 10, 41.94),
@@ -305,19 +305,28 @@ mod tests {
         assert_eq!(snapshot.vehicles[1].provider_id, ProviderId::CtaBus);
         assert_eq!(super::super::request_spacing(2880, false), 30);
         assert_eq!(super::super::request_spacing(2880, true), 60);
-        assert_eq!(poll_in(&snapshot, now + TimeDelta::seconds(50), 2880), 12);
+        assert_eq!(
+            poll_in(&snapshot, now + SignedDuration::from_secs(50), 2880),
+            12
+        );
         assert_eq!(
             snapshot.vehicles[1].freshness.stale_at,
-            now + TimeDelta::seconds(80)
+            now + SignedDuration::from_secs(80)
         );
-        assert!(decode(&message.encode_to_vec(), now + TimeDelta::seconds(90)).is_err());
+        assert!(
+            decode(
+                &message.encode_to_vec(),
+                now + SignedDuration::from_secs(90)
+            )
+            .is_err()
+        );
         message.header.incrementality = 1;
         assert!(decode(&message.encode_to_vec(), now).is_err());
     }
 
     #[tokio::test]
     async fn positions_require_a_map_and_match_recent_nearby_trains_on_the_selected_line() {
-        let now = DateTime::from_timestamp(TIMESTAMP as i64, 0).unwrap();
+        let now = Timestamp::from_second(TIMESTAMP as i64).unwrap();
         let state = AppState::new(Settings {
             gtfs_rt_key: Some("fixture".into()),
             ..Default::default()
@@ -343,14 +352,14 @@ mod tests {
         assert!(state.demand.lock().await.positions.is_none());
         body["include_positions"] = json!(true);
         let query = || serde_json::from_value(body.clone()).unwrap();
-        let at = now + TimeDelta::seconds(10);
+        let at = now + SignedDuration::from_secs(10);
         let board = state.board(query(), at).await.unwrap();
         assert_eq!(state.demand.lock().await.positions, Some(at));
         let positions = board.transit_positions.unwrap();
         assert_eq!(positions.vehicles.len(), 1);
         assert_eq!(positions.vehicles[0].id, "selected");
         let expired = state
-            .board(query(), now + TimeDelta::seconds(90))
+            .board(query(), now + SignedDuration::from_secs(90))
             .await
             .unwrap();
         assert!(expired.transit_positions.is_none());

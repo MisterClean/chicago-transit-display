@@ -18,7 +18,7 @@ fn main() -> Result<(), Error> {
                 path.as_ref(),
                 operator,
                 std::fs::File::open(zip)?,
-                chrono::Utc::now(),
+                jiff::Timestamp::now(),
             )
         }
         _ => Err("unexpected server arguments".into()),

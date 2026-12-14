@@ -5,7 +5,7 @@ use crate::{
     providers::*,
     transport::{self, FeedError},
 };
-use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use reqwest::{Client, Url};
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -133,7 +133,7 @@ pub struct Cache {
     pub failed: HashMap<ProviderId, &'static str>,
 }
 impl Cache {
-    pub fn cleanup(&mut self, now: DateTime<Utc>) {
+    pub fn cleanup(&mut self, now: Timestamp) {
         if let Some(s) = self
             .cta
             .as_mut()
@@ -165,12 +165,12 @@ impl Cache {
 }
 #[derive(Default)]
 pub struct Demand {
-    pub cta: Option<DateTime<Utc>>,
-    pub positions: Option<DateTime<Utc>>,
-    pub divvy: Option<DateTime<Utc>>,
+    pub cta: Option<Timestamp>,
+    pub positions: Option<Timestamp>,
+    pub divvy: Option<Timestamp>,
 }
-pub fn active(seen: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
-    seen.is_some_and(|t| now - t < ChronoDuration::minutes(5))
+pub fn active(seen: Option<Timestamp>, now: Timestamp) -> bool {
+    seen.is_some_and(|t| now.duration_since(t) < SignedDuration::from_mins(5))
 }
 #[derive(Clone)]
 pub struct AppState {
@@ -259,7 +259,7 @@ impl AppState {
         self.updates.send_modify(|f| f.catalog += 1);
         Ok(())
     }
-    pub fn providers(&self, cache: &Cache, now: DateTime<Utc>) -> Vec<Provider> {
+    pub fn providers(&self, cache: &Cache, now: Timestamp) -> Vec<Provider> {
         let mut list = self.settings.providers(&cache.failed);
         for p in &mut list {
             if let Some(feed) = cache.schedules.feed(p.id) {
@@ -280,7 +280,7 @@ impl AppState {
     pub async fn board(
         &self,
         query: BoardQuery,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<BoardResponse, &'static str> {
         let permit = self.slots.clone();
         let permit = tokio::time::timeout(Duration::from_secs(1), permit.acquire_owned())
@@ -342,7 +342,7 @@ impl AppState {
                         .iter()
                         .flat_map(|c| &c.events)
                         .map(|e| e.time.instant())
-                        .map(|t| (t - now).num_seconds().clamp(5, 300) as u32)
+                        .map(|t| t.duration_since(now).as_secs().clamp(5, 300) as u32)
                         .min()
                         .unwrap_or(300)
                 } else {
@@ -385,7 +385,7 @@ impl AppState {
         .await
         .map_err(|_| "Board worker unavailable.")
     }
-    fn selection(&self, view: &Cache, s: &Selection, now: DateTime<Utc>) -> BoardCard {
+    fn selection(&self, view: &Cache, s: &Selection, now: Timestamp) -> BoardCard {
         let place = view.catalog.get(&s.place_id);
         let mut card = BoardCard::placeholder(&s.id, place.cloned());
         let Some(p) = place else {
@@ -468,7 +468,7 @@ impl AppState {
         view: &Cache,
         r: &VehicleRule,
         origin: Option<Origin>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> BoardCard {
         let mut card = BoardCard::placeholder(&r.id, None);
         card.kind = "vehicles".into();
@@ -531,7 +531,7 @@ fn waiting(card: &mut BoardCard, view: &Cache) {
         None => card.set(CardState::Loading, "Loading shared provider observations."),
     }
 }
-fn cta_card(card: &mut BoardCard, selection: &Selection, view: &Cache, now: DateTime<Utc>) {
+fn cta_card(card: &mut BoardCard, selection: &Selection, view: &Cache, now: Timestamp) {
     let Some(live) = &view.cta else {
         waiting(card, view);
         return;
@@ -547,7 +547,7 @@ fn cta_card(card: &mut BoardCard, selection: &Selection, view: &Cache, now: Date
         .flatten()
         .filter(|e| {
             e.freshness.expires_at > now
-                && e.time.instant() >= now - ChronoDuration::seconds(30)
+                && e.time.instant() >= now - SignedDuration::from_secs(30)
                 && selection.route.as_ref().is_none_or(|r| r == &e.route)
                 && selection
                     .destination
@@ -612,7 +612,7 @@ pub fn collectors(state: AppState) -> tokio::task::JoinSet<Result<(), Error>> {
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
             state.admission.expire();
-            state.cache.write().await.cleanup(Utc::now());
+            state.cache.write().await.cleanup(Timestamp::now());
         }
     });
     tasks
@@ -651,18 +651,14 @@ pub async fn geocode(state: &AppState, query: &str) -> Result<Value, FeedError> 
 
 struct GbfsSource {
     url: Url,
-    next: DateTime<Utc>,
+    next: Timestamp,
 }
 struct Received {
     body: Value,
-    next: DateTime<Utc>,
+    next: Timestamp,
 }
 impl GbfsSource {
-    async fn fetch(
-        &self,
-        state: &AppState,
-        now: DateTime<Utc>,
-    ) -> Result<Option<Received>, FeedError> {
+    async fn fetch(&self, state: &AppState, now: Timestamp) -> Result<Option<Received>, FeedError> {
         if self.next > now {
             return Ok(None);
         }
@@ -670,20 +666,20 @@ impl GbfsSource {
         let (_, ttl) = gbfs_meta(&body, now)?;
         Ok(Some(Received {
             body,
-            next: now + ChronoDuration::seconds(ttl as i64),
+            next: now + SignedDuration::from_secs(ttl as i64),
         }))
     }
 }
 async fn divvy_loop(state: AppState) {
     let mut discovery = GbfsSource {
         url: Url::parse("https://gbfs.divvybikes.com/gbfs/2.3/gbfs.json").expect("constant URL"),
-        next: DateTime::UNIX_EPOCH,
+        next: Timestamp::UNIX_EPOCH,
     };
     let mut feeds = BTreeMap::new();
     let mut types = HashMap::new();
     let mut failures = 0u32;
     loop {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let result = async {
             let names = [
                 "system_information",
@@ -716,7 +712,7 @@ async fn divvy_loop(state: AppState) {
                             name,
                             GbfsSource {
                                 url,
-                                next: DateTime::UNIX_EPOCH,
+                                next: Timestamp::UNIX_EPOCH,
                             },
                         );
                     }
@@ -827,7 +823,7 @@ mod tests {
             .publish(CatalogChange::Stations(stations))
             .await
             .unwrap();
-        let observed = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let observed = Timestamp::from_second(1_800_000_000).unwrap();
         let station = StationSnapshot {
             availability: Availability {
                 classic: Some(0),
@@ -845,7 +841,7 @@ mod tests {
         }))
         .unwrap();
         let board = state
-            .board(query, observed + ChronoDuration::minutes(8))
+            .board(query, observed + SignedDuration::from_mins(8))
             .await
             .unwrap();
         let card = &board.cards[0];

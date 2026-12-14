@@ -8,7 +8,7 @@ use crate::{
     service::AppState,
     transport::{self, FeedError},
 };
-use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use prost::Message;
 use reqwest::Url;
 use std::{collections::HashMap, time::Duration};
@@ -141,15 +141,15 @@ struct StopTimeEvent {
     time: Option<i64>,
 }
 
-fn observation_time(timestamp: u64, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-    let time = DateTime::from_timestamp(i64::try_from(timestamp).ok()?, 0)?;
-    (timestamp != 0 && time <= now + ChronoDuration::seconds(30)).then_some(time)
+fn observation_time(timestamp: u64, now: Timestamp) -> Option<Timestamp> {
+    let time = Timestamp::from_second(i64::try_from(timestamp).ok()?).ok()?;
+    (timestamp != 0 && time <= now + SignedDuration::from_secs(30)).then_some(time)
 }
 
 pub fn snapshot(
     bytes: &[u8],
     schedule: Option<&Feed>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<CtaSnapshot, FeedError> {
     measured_snapshot(bytes, schedule, now, &crate::metrics::Metrics::default())
 }
@@ -157,14 +157,14 @@ pub fn snapshot(
 fn measured_snapshot(
     bytes: &[u8],
     schedule: Option<&Feed>,
-    now: DateTime<Utc>,
+    now: Timestamp,
     metrics: &crate::metrics::Metrics,
 ) -> Result<CtaSnapshot, FeedError> {
     let (header, entities) = envelope(bytes)?;
     let observed = observation_time(header.timestamp, now).ok_or_else(FeedError::invalid)?;
     if header.version != "2.0"
         || header.incrementality != 0
-        || now - observed >= ChronoDuration::seconds(180)
+        || now.duration_since(observed) >= SignedDuration::from_secs(180)
     {
         return Err(FeedError::invalid());
     }
@@ -205,14 +205,14 @@ fn measured_snapshot(
                 None => Vec::new(),
             };
             let day = if trip.schedule_relationship == 0 && trip.start_time.is_empty() {
-                chrono::NaiveDate::parse_from_str(&trip.start_date, "%Y%m%d").ok()
+                jiff::civil::Date::strptime("%Y%m%d", &trip.start_date).ok()
             } else {
                 None
             };
             let epoch = match (day, db) {
                 (Some(date), Some(db)) => {
                     let valid:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM trip JOIN service_day ON service_day.service=trip.service WHERE trip.source=? AND service_day.day=?)",rusqlite::params![trip.trip_id,date.to_string()],|r|r.get(0))?;
-                    valid.then(|| crate::schedule::service_start(date).timestamp())
+                    valid.then(|| crate::schedule::service_start(date).as_second())
                 }
                 _ => None,
             };
@@ -315,8 +315,9 @@ fn measured_snapshot(
                         continue;
                     }
                 };
-                let Some(at) = DateTime::from_timestamp(at, 0).filter(|t| {
-                    *t >= now - ChronoDuration::seconds(30) && *t <= now + ChronoDuration::hours(3)
+                let Some(at) = Timestamp::from_second(at).ok().filter(|t| {
+                    *t >= now - SignedDuration::from_secs(30)
+                        && *t <= now + SignedDuration::from_hours(3)
                 }) else {
                     continue;
                 };
@@ -382,11 +383,12 @@ pub(crate) async fn collect(state: AppState, key: String) {
     url.query_pairs_mut().append_pair("key", &key);
     let mut failures = 0u32;
     loop {
-        if !crate::service::active(state.demand.lock().await.cta, Utc::now()) {
+        if !crate::service::active(state.demand.lock().await.cta, Timestamp::now()) {
             state.cta_wake.notified().await;
             continue;
         }
-        let positions = crate::service::active(state.demand.lock().await.positions, Utc::now());
+        let positions =
+            crate::service::active(state.demand.lock().await.positions, Timestamp::now());
         let limit = state.settings.cta_budget;
         let reserve = crate::quota::reserve(
             state.data_dir.clone(),
@@ -422,7 +424,7 @@ pub(crate) async fn collect(state: AppState, key: String) {
                 let schedule = edition.clone();
                 let metrics = state.metrics.clone();
                 tokio::task::spawn_blocking(move || {
-                    measured_snapshot(&bytes, schedule.as_deref(), Utc::now(), &metrics)
+                    measured_snapshot(&bytes, schedule.as_deref(), Timestamp::now(), &metrics)
                 })
                 .await
                 .unwrap_or_else(|_| Err(FeedError::invalid()))
@@ -458,7 +460,7 @@ pub(crate) async fn collect(state: AppState, key: String) {
                         cache.failed.insert(id, e.message);
                     }
                     failures = failures.saturating_add(1);
-                    let jitter = Utc::now().timestamp_subsec_millis() as u64 % 6;
+                    let jitter = Timestamp::now().subsec_millisecond() as u64 % 6;
                     Duration::from_secs(
                         jitter
                             + e.retry_after_s

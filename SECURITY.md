@@ -1,6 +1,6 @@
 # Security
 
-Please report exploitable security issues privately using GitHub's private vulnerability reporting on the repository, if enabled. If it is unavailable, contact the maintainer through the contact method on their GitHub profile before posting exploit details. Do not include working credentials or private board locations in public issues.
+Please [report security issues privately on GitHub](https://github.com/MisterClean/chicago-transit-display/security/advisories/new). If the form is unavailable, use the contact method on the maintainer's GitHub profile. Omit credentials, private board locations and display links from reports.
 
 Only the latest release is supported during the MVP stage. The repository has no hosted account system, but deployments must still protect provider credentials, enforce request bounds, configure HTTPS and reverse-proxy rate limits, and keep dependencies patched.
 

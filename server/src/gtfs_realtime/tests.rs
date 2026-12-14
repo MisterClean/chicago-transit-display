@@ -50,7 +50,7 @@ fn update(route: &str, stop: &str, relationship: i32) -> FeedEntity {
 
 #[test]
 fn mixed_snapshots_reconcile_reasons_and_roll_over_without_identifiers() {
-    let now = DateTime::from_timestamp(NOW, 0).unwrap();
+    let now = Timestamp::from_second(NOW).unwrap();
     let metrics = Metrics::default();
     let mut untimed = update("8", "untimed", 1);
     untimed.trip_update.as_mut().unwrap().stop_time_update[0].arrival = None;
@@ -70,7 +70,7 @@ fn mixed_snapshots_reconcile_reasons_and_roll_over_without_identifiers() {
         assert_eq!(result.stops["cta:bus_stop:accepted"].len(), 1);
     }
 
-    let record = metrics.finish_day(now.date_naive());
+    let record = metrics.finish_day(now);
     assert!(!record.to_string().contains("fixture-"));
     let counts = &record["counts"];
     assert_eq!(counts["cta_snapshots"], 2);
@@ -86,7 +86,7 @@ fn mixed_snapshots_reconcile_reasons_and_roll_over_without_identifiers() {
             "missing_place": 2, "unknown_pickup": 2
         })
     );
-    let reset = metrics.finish_day(now.date_naive());
+    let reset = metrics.finish_day(now);
     assert_eq!(reset["counts"]["cta_unmapped"], 0);
     assert_eq!(
         reset["counts"]["cta_unmapped_by_reason"],
@@ -111,14 +111,14 @@ fn a_route_conflict_is_counted_once_and_normalized_routes_still_match() {
     "#).unwrap();
     let feed = Feed::open(&path, Operator::Cta).unwrap();
     let metrics = Metrics::default();
-    let now = DateTime::from_timestamp(NOW, 0).unwrap();
+    let now = Timestamp::from_second(NOW).unwrap();
     let bad = update("Red", "platform", 0);
     assert!(measured_snapshot(&wire(vec![bad.clone()]), Some(&feed), now, &metrics).is_err());
     let bytes = wire(vec![bad, update("Brn", "platform", 0)]);
     let result = measured_snapshot(&bytes, Some(&feed), now, &metrics).unwrap();
     assert_eq!(result.stops["station"].len(), 1);
     assert_eq!(result.stops["station"][0].route, "Brown");
-    let record = metrics.finish_day(now.date_naive());
+    let record = metrics.finish_day(now);
     let counts = &record["counts"];
     assert_eq!(counts["cta_snapshots"], 1);
     assert_eq!(counts["cta_events"], 1);

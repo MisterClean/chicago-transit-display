@@ -3,7 +3,8 @@
 mod cartography;
 mod route_geometry;
 
-use near_and_next_server::{domain::route_name, transport};
+use jiff::Timestamp;
+use near_and_next_server::{domain::route_name, schedule::CHICAGO, transport};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -213,6 +214,12 @@ async fn download(client: &reqwest::Client, agency: &str, url: &str) -> Result<V
     unreachable!("last attempt always returns")
 }
 
+fn import_time(now: Timestamp) -> String {
+    now.to_zoned_datetime(CHICAGO.clone())
+        .strftime("%Y-%m-%dT%H:%M:%S%.f%:z")
+        .to_string()
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1).peekable();
@@ -289,7 +296,7 @@ async fn main() -> Result<()> {
     }
     let result = json!({
         "type":"FeatureCollection",
-        "imported_at":chrono::Utc::now().with_timezone(&chrono_tz::America::Chicago).to_rfc3339(),
+        "imported_at":import_time(Timestamp::now()),
         "sources":sources,
         "note":"Smoothed route centerlines include service variants. Service and detours may differ. Not sponsored or operated by Metra. Data snapshot updated on imported_at.",
         "features":all
@@ -302,6 +309,16 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlay_uses_rfc3339_with_the_chicago_offset() {
+        for (utc, local) in [
+            ("2026-01-01T05:00:00Z", "2025-12-31T23:00:00-06:00"),
+            ("2026-07-01T12:00:00.123Z", "2026-07-01T07:00:00.123-05:00"),
+        ] {
+            assert_eq!(import_time(utc.parse().unwrap()), local);
+        }
+    }
 
     fn route(id: &str, kind: &str) -> Row {
         [("route_id", id), ("route_type", kind)]

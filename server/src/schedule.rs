@@ -1,7 +1,6 @@
 //! Read-only timetable editions. Open handles pin the edition a board started with.
 use crate::domain::*;
-use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
-use chrono_tz::America::Chicago;
+use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date, tz};
 use rusqlite::{Connection, OpenFlags, named_params};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -48,18 +47,20 @@ impl Operator {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ScheduleInfo {
     pub version: String,
-    pub imported_at: DateTime<Utc>,
-    pub coverage_start: NaiveDate,
-    pub coverage_end: NaiveDate,
-    pub valid_until: DateTime<Utc>,
+    pub imported_at: Timestamp,
+    pub coverage_start: Date,
+    pub coverage_end: Date,
+    pub valid_until: Timestamp,
 }
-pub fn service_start(date: NaiveDate) -> DateTime<Utc> {
-    Chicago
-        .from_local_datetime(&date.and_hms_opt(12, 0, 0).expect("noon"))
-        .single()
+// Embed the Chicago rules so the minimal runtime image needs no system tzdata.
+pub static CHICAGO: tz::TimeZone = tz::get!("America/Chicago");
+
+pub fn service_start(date: Date) -> Timestamp {
+    // GTFS counts elapsed time from local noon minus twelve hours, even across DST.
+    CHICAGO
+        .to_timestamp(date.at(12, 0, 0, 0))
         .expect("Chicago noon is unique")
-        .with_timezone(&Utc)
-        - Duration::hours(12)
+        - SignedDuration::from_hours(12)
 }
 #[derive(Default, Clone)]
 pub struct ScheduleStore(pub BTreeMap<Operator, Arc<Feed>>);
@@ -95,9 +96,9 @@ struct Departures {
     events: Vec<TransitEvent>,
 }
 impl Departures {
-    fn usable(&self, now: DateTime<Utc>) -> bool {
+    fn usable(&self, now: Timestamp) -> bool {
         now >= self.freshness.fetched_at
-            && now < self.freshness.fetched_at + Duration::seconds(60)
+            && now < self.freshness.fetched_at + SignedDuration::from_secs(60)
             && now < self.freshness.stale_at
             && self.events.iter().all(|e| e.time.instant() >= now)
     }
@@ -170,12 +171,12 @@ impl Feed {
             recent: Default::default(),
         })
     }
-    pub(crate) fn prune(&self, now: DateTime<Utc>) {
+    pub(crate) fn prune(&self, now: Timestamp) {
         if let Ok(mut cache) = self.recent.lock() {
             cache.retain(|_, v| v.usable(now));
         }
     }
-    pub fn covers(&self, now: DateTime<Utc>) -> bool {
+    pub fn covers(&self, now: Timestamp) -> bool {
         now >= service_start(self.info.coverage_start) && now < self.info.valid_until
     }
     pub(crate) fn reader<T>(
@@ -216,7 +217,7 @@ impl Feed {
         }
         Ok(calls)
     }
-    pub fn fill_card(&self, card: &mut BoardCard, selection: &Selection, now: DateTime<Utc>) {
+    pub fn fill_card(&self, card: &mut BoardCard, selection: &Selection, now: Timestamp) {
         card.schedule = Some(self.info.clone());
         let Some(place) = self
             .places
@@ -247,12 +248,12 @@ impl Feed {
             let mut fresh = Freshness::new(now, None, 300, 1800);
             fresh.expires_at = fresh.expires_at.min(self.info.valid_until);
             fresh.stale_at = fresh.stale_at.min(fresh.expires_at);
-            let date = now.with_timezone(&Chicago).date_naive();
+            let date = CHICAGO.to_datetime(now).date();
             let result = self.reader(false, |db| {
                 let mut query = db.prepare_cached(include_str!("schedule/departures.sql"))?;
                 let params = named_params! {
-                    ":first": (date - Duration::days(3)).to_string(), ":last": (date + Duration::days(1)).to_string(),
-                    ":now": now.timestamp() + i64::from(now.timestamp_subsec_nanos() != 0), ":until": now.timestamp()+10800,
+                    ":first": (date - 3.days()).to_string(), ":last": (date + 1.day()).to_string(),
+                    ":now": now.as_second() + i64::from(now.subsec_nanosecond() != 0), ":until": now.as_second()+10800,
                     ":place": selection.place_id, ":route": selection.route, ":destination": selection.destination,
                     ":per_direction": i64::try_from(selection.limit.max(2))?
                 };
@@ -263,7 +264,7 @@ impl Feed {
                     let seq: u32 = row.get(3)?;
                     Ok(TransitEvent {
                         id: format!("schedule:{}:{trip}:{day}:{seq}:{at}", card.provider_id.name()),
-                        time: EventTime::Schedule(DateTime::from_timestamp(at, 0).ok_or(rusqlite::Error::IntegralValueOutOfRange(0, at))?),
+                        time: EventTime::Schedule(Timestamp::from_second(at).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(0, at))?),
                         route: row.get(4)?,
                         destination: row.get(5)?,
                         color: row.get(6)?,
