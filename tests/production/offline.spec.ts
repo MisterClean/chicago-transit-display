@@ -25,11 +25,23 @@ test('production shell reloads offline without caching live data and reconnects 
     const requests = await Promise.all(names.map(async name => (await caches.open(name)).keys()));
     return requests.flat().map(request => new URL(request.url).pathname);
   });
-  expect(cachedPaths).toContain('/index.html');
+  expect(cachedPaths).toEqual(expect.arrayContaining([
+    '/index.html', '/favicon.svg', '/favicon.ico', '/apple-touch-icon.png',
+  ]));
   expect(cachedPaths.some(path => path.startsWith('/assets/'))).toBe(true);
   expect(cachedPaths.some(path => /^\/(api|catalog|health)\//.test(path))).toBe(false);
   await context.setOffline(true);
   await page.reload();
+  await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute('href', '/apple-touch-icon.png');
+  await expect(page.locator('link[rel="icon"][type="image/svg+xml"]')).toHaveAttribute('href', '/favicon.svg');
+  await expect(page.locator('link[rel="icon"][href="/favicon.ico"]')).toHaveCount(1);
+  const icons = await page.evaluate(async () => Promise.all(['/apple-touch-icon.png', '/favicon.ico'].map(async path => {
+    const icon = new Image();
+    icon.src = path;
+    await icon.decode();
+    return [icon.naturalWidth, icon.naturalHeight];
+  })));
+  expect(icons).toEqual([[180, 180], [48, 48]]);
   await expect(page.getByRole('heading', { name: 'Offline test lobby' })).toBeVisible();
   await expect(page.locator('.intro-copy h1')).toContainText('Offline test lobby');
   await expect(page.getByLabel('Data mode')).toHaveValue('live');
