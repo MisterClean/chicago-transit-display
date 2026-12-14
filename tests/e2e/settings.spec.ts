@@ -69,7 +69,7 @@ test('copying the address bar opens an independent display in a fresh browser', 
   expect(link).not.toBe(before);
   expect(await page.evaluate(() => history.length)).toBe(entries);
   expect(new URL(link).search).toBe('');
-  expect(new URL(link).hash).toContain('mode=demo');
+  expect(new URL(link).hash).toMatch(/^#train=40460:Brown&bus=769:65&metra=CUS:BNSF&divvy=[a-f0-9-]+::3&theme=dark&clock=24h&mode=demo$/);
   const sharedContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   const sharedPage = await sharedContext.newPage();
   await sharedPage.route('https://api.protomaps.com/**', route => route.abort());
@@ -93,6 +93,25 @@ test('copying the address bar opens an independent display in a fresh browser', 
   await expect(page.locator('.intro-copy h1')).toContainText('Private test label');
   await expect(page.locator('.ride-distance').first()).toBeVisible();
   await sharedContext.close();
+});
+
+test('hand-edited URL fields control display, routes and order and survive reload', async ({ browser }) => {
+  const page = await browser.newPage();
+  const link = '/display#train=40460:Brown&bus=769:65:3&view=timeline&theme=dark&mode=demo';
+  await page.goto(link);
+  await expect(page.getByRole('button', { name: 'Timeline', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.locator('article h3')).toHaveText(['Merchandise Mart', 'Grand & Franklin · WB']);
+  await page.goto('/display#bus=769:65:3&train=40460:Purple&view=panels&mode=demo');
+  await page.getByRole('button', { name: 'Use this display' }).click();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Panels', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('near-next:board:v1')!));
+  expect(saved.selections).toMatchObject([
+    { place_id: 'cta:bus_stop:769', route: '65', limit: 3 }, { place_id: 'cta:rail_station:40460', route: 'Purple', limit: 2 },
+  ]);
+  await page.close();
 });
 
 test('a pasted URL in the same tab protects the saved board and supports cancel and accept', async ({ page }) => {
@@ -124,7 +143,8 @@ test('mode changes update links, skip navigation preserves them and broken links
   const mode = page.getByLabel('Data mode');
   await expect(mode).toHaveValue('demo');
   await mode.selectOption('live');
-  await expect(page).toHaveURL(/&mode=live$/);
+  expect(new URL(page.url()).hash).not.toContain('mode=');
+  expect(new URL(page.url()).hash).toContain('train=40460:Brown');
   expect(await page.evaluate(() => localStorage.getItem('near-next:mode'))).toBe('live');
   await mode.selectOption('demo');
   const link = page.url();

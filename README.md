@@ -58,9 +58,19 @@ Choose a theme, text size, and orientation under **Customize → Display**. Clos
 
 **Copy the link in your address bar.** The link updates when you create a display or change its stops, order, routes, arrival limits, view, display preferences or Live/Demo mode. Each copy captures the board at that moment. Later edits stay independent.
 
+You can edit the part after `#` directly. For example, this link shows the Brown and Red lines at Belmont and both directions of the 77 bus.
+
+```text
+/display#train=41320:Brown&train=41320:Red&bus=17379:77&bus=17380:77
+```
+
+- Use `train`, `bus`, `metra` or `divvy` with the station or stop ID. Reorder or remove entries to change the board. Use `stops=none` for an empty board.
+- The route and arrival limit are optional. `train=41320` shows all lines, `train=41320:Brown:3` shows three Brown Line arrivals per direction and `train=41320::3` shows three per direction for all lines. The default limit is two.
+- Append `&view=timeline` or `&view=panels` to switch views. Other options include `theme=dark`, `clock=24h`, `units=metric`, `alerts=off`, `scale=1.2`, `orientation=portrait` and `mode=demo`. The app leaves default values out of the URL.
+
 The browser saves your full board in local storage. Reload your current link or open the site without a link to keep your label, typed destinations, pin, map settings and nearby ride searches. These details stay out of the address bar. Anyone with the link can read the stops and routes, which may reveal your area.
 
-A new browser opens the shared board immediately with the map off. If a different board is already saved, choose **Use this display** to replace it or **Cancel** to go back. Older links and links with a pin always ask for review.
+A new browser opens the shared board immediately with the map off. If a different board is already saved, choose **Use this display** to replace it or **Cancel** to go back. Older v1 and v2 links, including links with a pin, always ask for review. Matching v3 links update to the readable format automatically.
 
 Under **Customize → Share** you can also do the following.
 

@@ -1,3 +1,4 @@
+import { formatBoardFragment, parseBoardFragment } from './boardFragment';
 import { configSchema, displayLinkSchema } from './schema';
 import { defaultConfig } from './demo';
 import { visibleConfig } from './features';
@@ -35,32 +36,28 @@ export function withoutPin(config: BoardConfig): BoardConfig {
     preferences: { ...config.preferences, show_map: false } };
 }
 
-function encodeLink(data: unknown, mode: DataMode, version: 2 | 3): string {
-  const bytes = new TextEncoder().encode(JSON.stringify(data));
-  if (bytes.length > MAX_CONFIG_BYTES) throw new Error('This board is too large to share as a link. Export settings instead.');
-  const encoded = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  return `${window.location.origin}/display#v${version}=${encoded}&mode=${mode}`;
-}
-
-// v3 has no representation for a pin, label, typed destination, card ID or map permission.
 export function displayLink(config: BoardConfig, mode: DataMode = 'live'): string {
   const data = displayLinkSchema.parse({
     stops: visibleConfig(config).selections.map(({ place_id, limit, route }) => [place_id, limit, route ?? null]),
     preferences: config.preferences,
   });
-  return encodeLink(data, mode, 3);
+  return window.location.origin + '/display' + formatBoardFragment(data, mode);
 }
 
 // Only an explicit copy may include a pin. Leave this on the reviewed v2 format.
 export function pinnedDisplayLink(config: BoardConfig, mode: DataMode): string {
   if (config.no_pin) return displayLink(config, mode);
   const board = configSchema.parse(config);
-  return encodeLink({
+  const safe = {
     ...board, label: 'My neighborhood',
     selections: board.selections.map(({ place_id, limit, route }, i) => ({ id: 'stop-' + i, place_id, limit, route })),
     vehicle_rules: board.vehicle_rules.map((rule, i) => ({ ...rule, id: 'ride-' + i })),
     preferences: { ...board.preferences, show_map: false },
-  }, mode, 2);
+  };
+  const bytes = new TextEncoder().encode(JSON.stringify(safe));
+  if (bytes.length > MAX_CONFIG_BYTES) throw new Error('This board is too large to share as a link. Export settings instead.');
+  const encoded = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return `${window.location.origin}/display#v2=${encoded}&mode=${mode}`;
 }
 
 type DisplayLink = { board: BoardConfig; mode: DataMode; legacy: boolean };
@@ -68,16 +65,22 @@ type DisplayLink = { board: BoardConfig; mode: DataMode; legacy: boolean };
 export function linkFromHash(hash: string): DisplayLink | null {
   if (!hash || hash === '#' || hash === '#mobility-board') return null;
   if (hash.length > Math.ceil(MAX_CONFIG_BYTES * 4 / 3) + '#v3=&mode=demo'.length) throw new Error('Display link is too large.');
-  const match = /^#v([123])=([A-Za-z0-9_-]+)(?:&mode=(demo|live))?$/.exec(hash);
-  if (!match || (match[1] === '3' && !match[3])) throw new Error('Invalid display link.');
-  const [, version, payload, rawMode] = match;
-  const mode = rawMode === 'demo' ? 'demo' : 'live';
   try {
-    const binary = atob(payload.replace(/-/g, '+').replace(/_/g, '/'));
-    if (binary.length > MAX_CONFIG_BYTES) throw new Error('Display link is too large.');
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(binary, c => c.charCodeAt(0)));
-    if (version !== '3') return { board: importConfig(text), mode, legacy: true };
-    const { stops, preferences } = displayLinkSchema.parse(JSON.parse(text));
+    const encoded = /^#v([123])=([A-Za-z0-9_-]+)(?:&mode=(demo|live))?$/.exec(hash);
+    let link: ReturnType<typeof parseBoardFragment>;
+    if (encoded) {
+      const [, version, payload, rawMode] = encoded;
+      const mode = rawMode === 'demo' ? 'demo' : 'live';
+      const binary = atob(payload.replace(/-/g, '+').replace(/_/g, '/'));
+      if (binary.length > MAX_CONFIG_BYTES) throw new Error('Display link is too large.');
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(binary, c => c.charCodeAt(0)));
+      if (version !== '3') return { board: importConfig(text), mode, legacy: true };
+      if (!rawMode) throw new Error('Missing display mode.');
+      link = { data: displayLinkSchema.parse(JSON.parse(text)), mode };
+    } else {
+      link = parseBoardFragment(hash);
+    }
+    const { data: { stops, preferences }, mode } = link;
     const board: BoardConfig = {
       version: 1, no_pin: true, label: 'My neighborhood', origin: { ...defaultConfig.origin },
       selections: stops.map(([place_id, limit, route], i) => ({ id: 'stop-' + i, place_id, limit, route: route ?? undefined })),
@@ -96,12 +99,13 @@ export function resolveLink(hash: string, config: BoardConfig | null, mode: Data
     if (!incoming) return { config, mode };
     if (!incoming.legacy) {
       if (!config) return { config: incoming.board, mode: incoming.mode };
-      // A reload of our own public URL must keep all the private local fields.
-      if (hash === new URL(displayLink(config, mode)).hash) return { config, mode };
+      // Compare the public settings, so an equivalent edit or v3 bookmark
+      // restores the full local board, including its private fields.
+      if (displayLink(incoming.board, incoming.mode) === displayLink(config, mode)) return { config, mode };
     }
     return { config, mode, pending: { board: incoming.board, mode: incoming.mode } };
   } catch {
-    return { config, mode, warning: 'Couldn’t open this link. Ask for a new copy.' };
+    return { config, mode, warning: 'Couldn’t open this link. Check the stop IDs and options or ask for a new copy.' };
   }
 }
 

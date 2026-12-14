@@ -56,7 +56,9 @@ test('click and drag preview a new pin and only confirmation saves an unfiltered
   await page.getByRole('button', { name: 'Create display' }).click();
   await expect(page.getByLabel('Data mode')).toHaveValue('live');
   const saved = (await storedBoard(page))!;
-  await expect(page).toHaveURL(/#v3=.+&mode=live$/);
+  expect(new URL(page.url()).hash.slice(1).split('&')).toEqual(saved.selections.map(({ place_id }) => place_id
+    .replace('cta:bus_stop:', 'bus=').replace('cta:rail_station:', 'train=')
+    .replace('metra:metra_station:', 'metra=').replace('divvy:shared_station:', 'divvy=')));
   expect(saved.origin.lon).toBe(lon);
   expect(saved.preferences).toMatchObject({ theme: 'light', show_map: true, show_alerts: true });
   expect(saved.vehicle_rules.map(rule => rule.type)).toEqual(['electric', 'scooter']);
