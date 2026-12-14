@@ -57,3 +57,16 @@ This relies on network isolation and trusted service discovery. Keep unrelated w
 5. Confirm each operator's coverage through `/api/v1/capabilities`. Test restart, quota continuity, denied direct access and a cold import during traffic. Monitor both services for memory, restarts, 429s, feed age and monthly egress. See the [capacity checklist](hosting-costs.md#security-and-capacity-gates). Keep encrypted backups and practice restoration.
 
 To withdraw access, return the tunnel to the single 404 rule, remove the public route, unset only `PUBLIC_ORIGIN` and restart the display. Close existing sessions by restarting the connector when revocation is urgent. Preserve the two proxy settings and the volume.
+
+## Release and recovery
+
+Release from protected `main`. For a manual deployment, verify that the GitHub Actions `frontend` and `backend` jobs passed on the exact commit to deploy. Build from a clean checkout of that commit. Record the commit, checks URL, deployment ID and image digest in the private release log. If you enable GitHub autodeploys, turn on [Wait for CI](https://docs.railway.com/deployments/github-autodeploys#wait-for-ci) on the service.
+
+Enable [daily Railway backups](https://docs.railway.com/volumes/backups) of `/data` and check that a restore point appears. Daily backups cover six days. Keep an encrypted copy outside the deployment for longer retention. Take consistent SQLite backups or stop the writer before copying files. Keep backup files out of the public directory and the repository.
+
+1. For a drill, restore to isolated storage with no public routes, credentials or provider access. For a real recovery, stop the old writer and record the last possible provider request time. Keep `CTA_DAILY_BUDGET=0` and `GEOCODIO_DAILY_BUDGET=0` until usage is reconciled. Omit the CTA key to serve schedules alone.
+2. Check SQLite integrity on the restored timetable files and `usage.sqlite`. Verify CTA and Metra coverage and a known departure for each before allowing traffic. Readiness only checks the catalog. Refresh expired timetables before relying on them.
+3. Reconcile the preceding 24 hours of attempts, including retries and any calls after the snapshot. CTA arrivals and positions share one allowance. A missing ledger starts empty and a stale one can undercount. If usage is uncertain, keep acquisition paused for a full 24 hours from the last possible request. Account for other clients sharing the key when setting the service's budget.
+4. Resume with a single writer and the approved budgets. Verify schedules, live updates and quota continuity after restart. Record the restore point and outcome privately.
+
+Run `cargo test --manifest-path server/Cargo.toml --locked --test schedules recovery_` for an offline rehearsal with a sample CTA timetable and quota ledger. This covers loss of the original directory and a paused start without a ledger. Test provider-managed backup restoration separately in isolation.
