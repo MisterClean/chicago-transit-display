@@ -1,0 +1,25 @@
+name: Public board uptime
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '3-58/5 * * * *'
+
+permissions:
+  contents: read
+concurrency: public-board-uptime
+
+jobs:
+  check:
+    if: github.repository == 'MisterClean/chicago-transit-display'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: node scripts/check-uptime.mjs
+        env:
+          BOARD_UPTIME_ORIGIN: ${{ vars.BOARD_UPTIME_ORIGIN }}
