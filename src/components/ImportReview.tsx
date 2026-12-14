@@ -10,7 +10,11 @@ export default function ImportReview({ currentLabel, embedded, board, mode, fini
   return <section className="import-review">
     <Heading>Review this display</Heading>
     <p>{mode === 'demo' ? 'Demo' : 'Live'} · {board.selections.length} {board.selections.length === 1 ? 'stop' : 'stops'} · {board.no_pin ? 'No location pin' : 'Includes a precise location pin'}</p>
-    {currentLabel !== undefined && <p>Using this display replaces <strong>{currentLabel || 'Chicago'}</strong> and its settings in this browser. Cancel to keep your board.</p>}
+    {currentLabel !== undefined && <p>
+      Using this display replaces <strong>{currentLabel || 'Chicago'}</strong> and its settings in this browser.{' '}
+      {!embedded && board.no_pin && 'Your saved pin, label, typed destinations and nearby ride searches won’t carry over. '}
+      Cancel to keep your board.
+    </p>}
     <p>The map starts off. Live updates send selected stops and filters to the board server.</p>
     {sharedMobility && board.vehicle_rules.length > 0 && <label className="privacy-choice">
       <input type="checkbox" checked={rides} onChange={event => setRides(event.target.checked)} />

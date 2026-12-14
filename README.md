@@ -70,7 +70,9 @@ You can edit the part after `#` directly. For example, this link shows the Brown
 
 The browser saves your full board in local storage. Reload your current link or open the site without a link to keep your label, typed destinations, pin, map settings and nearby ride searches. These details stay out of the address bar. Anyone with the link can read the stops and routes, which may reveal your area.
 
-A new browser opens the shared board immediately with the map off. If a different board is already saved, choose **Use this display** to replace it or **Cancel** to go back. Older v1 and v2 links, including links with a pin, always ask for review. Matching v3 links update to the readable format automatically.
+A new browser opens the shared board immediately with the map off. If a different board is already saved, choose **Use this display** to replace it or **Cancel** to go back. This also applies when you edit a setting by hand in the URL. To keep your pin, label, typed destinations and nearby ride searches, make changes in **Customize**.
+
+Older v1 and v2 links, including links with a pin, always ask for review. Matching v3 links update to the readable format automatically.
 
 Under **Customize → Share** you can also do the following.
 

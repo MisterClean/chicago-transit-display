@@ -125,9 +125,11 @@ test('a pasted URL in the same tab protects the saved board and supports cancel 
   await page.goto(first);
   await expect(page.getByRole('heading', { name: 'Review this display' })).toBeVisible();
   await expect(page.locator('.import-review')).toContainText('replaces River North');
+  await expect(page.locator('.import-review')).toContainText('Your saved pin, label, typed destinations and nearby ride searches won’t carry over.');
   expect(await page.evaluate(() => localStorage.getItem('near-next:board:v1'))).toBe(saved);
   await page.getByRole('button', { name: 'Cancel' }).click();
   await expect(page).toHaveURL(second);
+  expect(await page.evaluate(() => localStorage.getItem('near-next:board:v1'))).toBe(saved);
   await expect(page.getByRole('button', { name: 'Timeline', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.goto(first);
   await page.getByRole('button', { name: 'Use this display' }).click();
