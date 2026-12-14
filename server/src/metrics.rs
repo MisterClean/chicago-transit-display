@@ -235,7 +235,8 @@ impl Metrics {
     }
 
     #[cfg(test)]
-    pub(crate) fn finish_day(&self, date: NaiveDate) -> serde_json::Value {
+    pub(crate) fn finish_day(&self, now: Timestamp) -> serde_json::Value {
+        let date = jiff::tz::TimeZone::UTC.to_datetime(now).date();
         summary(date, &self.minute(true).0.unwrap())
     }
 
