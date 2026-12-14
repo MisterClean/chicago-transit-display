@@ -3,16 +3,16 @@ import { ArrowRight, Bike, Bus, MapPin, TrainFront, TramFront } from 'lucide-rea
 import { useMapAccess } from '../lib/mapAccess';
 import { withoutPin } from '../lib/config';
 import { sharedMobility } from '../lib/features';
-import { selectionsForPlaces } from '../lib/location';
+import { findStopsByName, selectionsForPlaces } from '../lib/location';
 import type { useBoard } from '../lib/useBoard';
 import { useLocationDraft } from '../lib/useLocationDraft';
 import { CoordinateFields, LocateButton } from './LocationSettings';
 import MobilityMap from './MobilityMap';
 import './Onboarding.css';
 
-type Props = Pick<ReturnType<typeof useBoard>, 'config' | 'catalog' | 'providers' | 'mode' | 'setMode' | 'createBoard' | 'online' | 'refresh' | 'error' | 'loading'>;
+type Props = Pick<ReturnType<typeof useBoard>, 'config' | 'catalog' | 'providers' | 'mode' | 'setMode' | 'createBoard' | 'linkWarning' | 'online' | 'refresh' | 'error' | 'loading'>;
 
-export default function Onboarding({ config, catalog, providers, mode, setMode, createBoard, online, refresh, error, loading }: Props) {
+export default function Onboarding({ config, catalog, providers, mode, setMode, createBoard, linkWarning, online, refresh, error, loading }: Props) {
   const mapAllowed = useMapAccess();
   const draft = useLocationDraft(config, catalog);
   const [rides, setRides] = useState(false);
@@ -24,9 +24,7 @@ export default function Onboarding({ config, catalog, providers, mode, setMode, 
   // this build or the server has explicitly left it disconnected.
   const divvy = sharedMobility && !providers.some(provider => provider.id === 'divvy'
     && (provider.connection_state === 'disabled' || provider.connection_state === 'pending'));
-  const matches = byName && search.trim() ? nearby.places.filter(place =>
-    (divvy || place.kind !== 'shared_station') && place.name.toLowerCase().includes(search.trim().toLowerCase())
-  ).slice(0, 20) : [];
+  const matches = byName ? findStopsByName(nearby.places, search, divvy) : [];
   const stops = suggestions.filter(place => divvy || place.kind !== 'shared_station');
   const services = [
     { name: 'CTA bus', icon: Bus, available: stops.some(place => place.kind === 'bus_stop') },
@@ -54,6 +52,7 @@ export default function Onboarding({ config, catalog, providers, mode, setMode, 
     <header className="welcome">
       <div className="welcome-brand"><img src="/favicon.svg" alt="" width="36" height="36" />Chicago transit display</div>
       <h1>Where’s your display?</h1>
+      {linkWarning && <p role="status">{linkWarning}</p>}
       <p>We find stops on this device. Use GPS or type coordinates. An open map follows your pin.</p>
       <button className="text-button" onClick={() => setByName(!byName)}>{byName ? 'Choose a pin instead' : 'Search by stop name without a pin'}</button>
     </header>
@@ -68,7 +67,7 @@ export default function Onboarding({ config, catalog, providers, mode, setMode, 
     <section className="welcome-selection" aria-label="Display location">
       {byName ? <>
         <label className="stacked-label">Stop or station name<input type="search" value={search} onChange={event => setSearch(event.target.value)} /></label>
-        <p className="welcome-note">Select a stop to start a board. Live updates send selected stops to the server. You can add more in Customize.</p>
+        <p className="welcome-note">Select a stop to start a board. Live updates send stops to the server. Your stops also appear in the display link.</p>
         {failed ? <button className="text-button" onClick={nearby.failed ? nearby.retry : refresh}>Try again</button> : checking ? <p role="status">Loading stops…</p> :
           search.trim() && !matches.length ? <p role="status">No matching stops</p> : matches.map(place =>
             <button key={place.id} className="text-button" onClick={() => createBoard(withoutPin({
@@ -96,7 +95,7 @@ export default function Onboarding({ config, catalog, providers, mode, setMode, 
       </div>
       {divvy && <label className="privacy-choice"><input type="checkbox" checked={rides} onChange={event => setRides(event.target.checked)} />Find nearby e-bikes and scooters. Send my pin to the server with live updates.</label>}
       <button className="create-display" disabled={!ready} onClick={confirm}>Create display <ArrowRight size={20} /></button>
-      <p className="welcome-note">Live updates send selected stops to the server. This browser saves your board.</p>
+      <p className="welcome-note">Live updates send stops to the server. This browser saves your board. Copy the link in your address bar to share stops without your pin.</p>
       </>}
       <p className="welcome-note"><a href="/privacy.html" target="_blank" rel="noreferrer">Privacy</a></p>
     </section>

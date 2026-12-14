@@ -225,6 +225,8 @@ async fn public_resources_preserve_their_cache_policy() {
     std::fs::create_dir(path.join("fonts")).unwrap();
     let files = [
         "favicon.svg",
+        "favicon.ico",
+        "apple-touch-icon.png",
         "privacy.html",
         "data-notices.html",
         "sw.js",
@@ -253,6 +255,11 @@ async fn public_resources_preserve_their_cache_policy() {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK, "{file}");
+        match file {
+            "favicon.ico" => assert_eq!(response.headers()["content-type"], "image/x-icon"),
+            "apple-touch-icon.png" => assert_eq!(response.headers()["content-type"], "image/png"),
+            _ => {}
+        }
         let cache = if file.starts_with("assets/") {
             "public, max-age=31536000, immutable"
         } else {
@@ -265,6 +272,48 @@ async fn public_resources_preserve_their_cache_policy() {
             file
         );
     }
+}
+
+#[tokio::test]
+async fn apple_icon_aliases_only_serve_the_canonical_png() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let aliases = [
+        "/apple-touch-icon-precomposed.png",
+        "/apple-touch-icon-180x180.png",
+        "/apple-touch-icon-240x240-precomposed.png",
+    ];
+    std::fs::write(root.join("apple-touch-icon.png"), b"canonical").unwrap();
+    for path in aliases {
+        std::fs::write(root.join(&path[1..]), b"unlisted").unwrap();
+    }
+    let app = router(
+        AppState::new(Settings::default()).unwrap(),
+        Some(root.into()),
+    );
+    for path in aliases {
+        let res = app
+            .clone()
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()["content-type"], "image/png");
+        assert_eq!(res.headers()["cache-control"], "no-cache");
+        assert_eq!(
+            res.into_body().collect().await.unwrap().to_bytes(),
+            "canonical"
+        );
+    }
+    let res = app
+        .oneshot(
+            Request::get("/apple-touch-icon-backup.png")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

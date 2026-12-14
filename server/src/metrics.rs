@@ -35,9 +35,30 @@ struct Day {
     cta_snapshots: u64,
     cta_events: u64,
     cta_unmapped: u64,
+    cta_unmapped_by_reason: CtaUnmapped,
     cta_missing_time: u64,
     cta_ambiguous: u64,
     cta_unsupported: u64,
+}
+
+/// One reason per unmatched stop update, counted in decoder order.
+#[derive(Default, Serialize, Debug)]
+pub(crate) struct CtaUnmapped {
+    pub route_mismatch: u64,
+    pub invalid_stop_id: u64,
+    pub invalid_route: u64,
+    pub missing_place: u64,
+    pub unknown_pickup: u64,
+}
+
+impl CtaUnmapped {
+    pub fn total(&self) -> u64 {
+        self.route_mismatch
+            + self.invalid_stop_id
+            + self.invalid_route
+            + self.missing_place
+            + self.unknown_pickup
+    }
 }
 
 #[derive(Default, Serialize, Debug)]
@@ -140,7 +161,7 @@ impl Metrics {
     pub fn snapshot(
         &self,
         events: usize,
-        unmapped: usize,
+        unmapped: CtaUnmapped,
         missing: u64,
         ambiguous: u64,
         unsupported: u64,
@@ -148,7 +169,13 @@ impl Metrics {
         self.update(|s| {
             s.day.cta_snapshots += 1;
             s.day.cta_events += events as u64;
-            s.day.cta_unmapped += unmapped as u64;
+            let reasons = &mut s.day.cta_unmapped_by_reason;
+            reasons.route_mismatch += unmapped.route_mismatch;
+            reasons.invalid_stop_id += unmapped.invalid_stop_id;
+            reasons.invalid_route += unmapped.invalid_route;
+            reasons.missing_place += unmapped.missing_place;
+            reasons.unknown_pickup += unmapped.unknown_pickup;
+            s.day.cta_unmapped = reasons.total();
             s.day.cta_missing_time += missing;
             s.day.cta_ambiguous += ambiguous;
             s.day.cta_unsupported += unsupported;
@@ -205,6 +232,11 @@ impl Metrics {
             }
         });
         OpenStream(self.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn finish_day(&self, date: NaiveDate) -> serde_json::Value {
+        summary(date, &self.minute(true).0.unwrap())
     }
 
     fn minute(&self, rollover: bool) -> (Option<Day>, bool, u64) {

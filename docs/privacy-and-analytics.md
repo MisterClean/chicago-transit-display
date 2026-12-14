@@ -7,7 +7,7 @@ This implementation uses fixed-size process counters, the existing log stream an
 ### What runs by default
 
 - The browser filters the public stop catalog locally during setup and discovery. Stop names, GPS drafts and coordinate edits never need a nearby-search POST. Maps require a separate choice because tile requests reveal an area. A remembered map choice is scoped to the host and browser. Existing boards keep saved ride searches. New boards and imports require an explicit choice for repeated live ride queries.
-- New links omit private labels, typed destinations, original card IDs, pins and ride settings by default. Sharing a pin is optional. Old links still open for review. Links and backups cannot grant map permission. A board without a pin hides distances and map controls until the operator chooses a pin.
+- The browser automatically replaces the current address with a readable fragment containing ordered stop IDs, limits, routes, display preferences and mode. Default values are omitted. The fragment can appear in history and synced tabs. It omits private labels, typed destinations, original card IDs, pins and ride settings. A fresh browser opens it directly. A matching link, including a v3 bookmark, restores the full local board. A different board, v1/v2 link or backup requires review. Explicit pin copies still use v2. Links and backups cannot grant map permission. A board without a pin hides distances and map controls until the operator chooses a pin.
 - The HTTP limiter expires idle IP entries on its 60-second window. Active socket reservations release on disconnect. A minute timer prunes expired timetable entries. The quota ledger records the provider and timestamp. Cleanup runs at the first minute and every 24 hours, with 15-minute retries after failure. It deletes entries at least 24 hours old. An idle record may therefore remain for nearly two days, longer during downtime or storage failures.
 
 ### Incident response
@@ -41,6 +41,22 @@ Railway's native threshold monitors use email and in-app notifications. The depl
 Leave `BOARD_DAILY_SUMMARY` unset or false for private screens. Only the exact value `true` enables a `board_day` record per running instance at the first tick after UTC midnight. Counts reset on restart and day change. There is no catch-up or shutdown flush. Check `observed_minutes` for gaps. A single screen can dominate small totals. Keep the records private.
 
 The record contains `v`, `type`, `day` and a numeric `counts` object. Divide `stream_minutes` by 60 to estimate connected screen-hours. Compare `peak_streams` with `stream_limit`. The five first-write buckets end at 100, 500, 1,000 and 5,000 ms, then above 5,000 ms. The transit buckets use the first applicable result in order of fresh, degraded, loading and empty. HTTP error groups are stream, board, catalog, geocode and other. Initial polls and later updates count separately. No value measures unique people.
+
+### Diagnosing CTA Trip Updates
+
+For each `board_day` record, `counts.cta_unmapped_by_reason` breaks down `counts.cta_unmapped`. The first applicable rejection wins. Older v1 records lack this optional object, so their breakdown is unknown. The total and the meaning of `cta_events` (accepted events) are unchanged.
+
+| Reason | What to check |
+| --- | --- |
+| `route_mismatch` | Compare the realtime route with the normalized route of the matched timetable call. Check the installed edition and route aliases. |
+| `invalid_stop_id` | Check assigned, explicit and sequence-derived stop IDs for missing, blank, overlong or control characters. |
+| `invalid_route` | Check whether the active trip descriptor or static call supplies a usable route label. |
+| `missing_place` | Compare the feed's stops and parent stations with the imported stop-to-place mapping and catalog coverage. |
+| `unknown_pickup` | A scheduled trip has a place but neither the realtime update nor the static call supplies a pickup rule. Check the trip and stop-sequence join. |
+
+In Railway, filter on `logs{service=display @type=board_day}`. Sum the five fields and verify they equal `cta_unmapped`. Rank reasons by count over comparable observed minutes and snapshot counts. Divide each by `cta_events + cta_unmapped` when positive to compare its contribution across days. Each snapshot can repeat predictions. These ratios cannot measure unique missed departures.
+
+Missing times, ambiguous joins, unsupported trips and deliberate skips such as explicit no-pickup remain outside the unmapped total. Only successfully decoded snapshots contribute. An entirely unmapped snapshot still fails validation. Check provider errors alongside this breakdown. No stop, route or trip identifiers are logged.
 
 Before enabling history, verify access and deletion for log readers, exports and backups. The checked Railway environment advertised a 30-day log window. That describes visibility and does not prove deletion. Before public launch, publish a direct operator contact, confirm actual retention and edge settings and review the legal scope below.
 

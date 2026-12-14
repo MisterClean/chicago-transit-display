@@ -17,7 +17,7 @@ function buildFixture() {
     'index.html': { file: 'assets/index-test1234.js', css: ['assets/index-test1234.css'] },
     'worker': { file: 'assets/maplibre-gl-test1234.js' },
   };
-  for (const path of ['index.html', 'favicon.svg', 'data-notices.html', 'privacy.html',
+  for (const path of ['index.html', 'favicon.svg', 'favicon.ico', 'apple-touch-icon.png', 'data-notices.html', 'privacy.html',
     manifest['index.html'].file, ...manifest['index.html'].css, manifest.worker.file]) {
     writeFileSync(join(dist, path), path);
   }
@@ -48,6 +48,15 @@ test('the offline cache tracks legal notices independently of route tiles', () =
   expect(notices).not.toBe(original);
   writeFileSync(join(dist, 'privacy.html'), 'Privacy v2');
   expect(generate()).not.toBe(notices);
+});
+
+test.each(['favicon.ico', 'apple-touch-icon.png'])('the offline shell requires and versions %s', file => {
+  const { dist, generate } = buildFixture();
+  const before = generate();
+  writeFileSync(join(dist, file), 'new icon');
+  expect(generate()).not.toBe(before);
+  rmSync(join(dist, file));
+  expect(generate).toThrow('Missing files from public build');
 });
 
 test.each(['.env', 'fonts/notes.txt', 'assets/extra-12345678.js', 'assets/index-test1234.js.map'])(

@@ -3,6 +3,7 @@ use crate::{
         CtaSnapshot, EventKind, EventTime, Freshness, ProviderId, TransitEvent, route_color,
         route_name,
     },
+    metrics::CtaUnmapped,
     schedule::Feed,
     service::AppState,
     transport::{self, FeedError},
@@ -13,6 +14,8 @@ use reqwest::Url;
 use std::{collections::HashMap, time::Duration};
 
 pub(crate) mod positions;
+#[cfg(test)]
+mod tests;
 
 // Pace both feeds within one rolling allowance, returning to the original
 // Trip Updates cadence when no board has a map open.
@@ -168,7 +171,7 @@ fn measured_snapshot(
     let decode = |db: Option<&rusqlite::Connection>| {
         let mut stops = HashMap::<String, Vec<TransitEvent>>::new();
         let mut visited = 0usize;
-        let mut unmatched = 0usize;
+        let mut unmatched = CtaUnmapped::default();
         let mut accepted = 0usize;
         let mut missing_times = 0;
         let mut unsupported = 0;
@@ -241,7 +244,7 @@ fn measured_snapshot(
                 if call.is_some_and(|c| {
                     !trip.route_id.is_empty() && c.route != route_name(&trip.route_id)
                 }) {
-                    unmatched += 1;
+                    unmatched.route_mismatch += 1;
                     continue;
                 }
                 let assigned = props.is_some_and(|p| !p.assigned_stop_id.is_empty());
@@ -264,8 +267,12 @@ fn measured_snapshot(
                 } else {
                     &trip.route_id
                 };
-                if !valid_label(source) || !valid_label(raw_route) {
-                    unmatched += 1;
+                if !valid_label(source) {
+                    unmatched.invalid_stop_id += 1;
+                    continue;
+                }
+                if !valid_label(raw_route) {
+                    unmatched.invalid_route += 1;
                     continue;
                 }
                 let route = route_name(raw_route);
@@ -282,11 +289,11 @@ fn measured_snapshot(
                         .then(|| format!("cta:bus_stop:{source}"))
                 });
                 let Some(place) = place else {
-                    unmatched += 1;
+                    unmatched.missing_place += 1;
                     continue;
                 };
                 if trip.schedule_relationship == 0 && pickup.is_none() {
-                    unmatched += 1;
+                    unmatched.unknown_pickup += 1;
                     continue;
                 }
                 let event_time = |event: Option<StopTimeEvent>, scheduled: Option<i64>| {
@@ -348,7 +355,7 @@ fn measured_snapshot(
                 accepted += 1;
             }
         }
-        if unmatched > 0 && accepted == 0 {
+        if unmatched.total() > 0 && accepted == 0 {
             return Err("CTA stop mappings unavailable".into());
         }
         for events in stops.values_mut() {

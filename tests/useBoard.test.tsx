@@ -5,6 +5,7 @@ import { createDemoBoard, demoCatalog, defaultConfig } from '../src/lib/demo';
 import { toBoardQuery, useBoard } from '../src/lib/useBoard';
 import { setMapAccess } from '../src/lib/mapAccess';
 import { config } from './fixtures';
+import { displayLink, MODE_KEY, STORAGE_KEY } from '../src/lib/config';
 
 type HookState = ReturnType<typeof useBoard>;
 let root: Root;
@@ -59,15 +60,54 @@ describe('board requests and recovery', () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     await act(async () => root.render(<Harness />));
-    expect(current.pending?.origin).toEqual(config().origin);
-    expect(current.linkMode).toBe('live');
+    expect(current.pending?.board.origin).toEqual(config().origin);
+    expect(current.pending?.mode).toBe('live');
     expect(localStorage.getItem('near-next:board:v1')).toBe(previous);
     expect(fetchMock).not.toHaveBeenCalled();
     await act(async () => current.reviewLink());
     expect(current.mode).toBe('demo');
     expect(current.config).toEqual(defaultConfig);
-    expect(location.hash).toBe('');
+    expect(location.href).toBe(displayLink(defaultConfig, 'demo'));
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('opens a fresh demo link with no live requests, even when storage is blocked', async () => {
+    const link = displayLink(config(), 'demo');
+    history.replaceState(null, '', link);
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied'); });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied'); });
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    await act(async () => root.render(<Harness />));
+    expect(current.pending).toBeUndefined();
+    expect(current.config.no_pin).toBe(true);
+    expect(current.mode).toBe('demo');
+    expect(current.saveWarning).toMatch(/Couldn’t save/);
+    expect(current.error).toBeNull();
+    await act(async () => current.setConfig(defaultConfig));
+    expect(location.href).toBe(displayLink(defaultConfig, 'demo'));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('can still save the complete board when the address bar is unavailable', async () => {
+    localStorage.setItem(MODE_KEY, 'demo');
+    vi.spyOn(history, 'replaceState').mockImplementation(() => { throw new Error('denied'); });
+    await act(async () => root.render(<Harness />));
+    await act(async () => current.setConfig(config()));
+    expect(current.saveWarning).toMatch(/address bar/);
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toEqual(config());
+  });
+
+  it('keeps the last valid URL and local board while editing incomplete settings', async () => {
+    localStorage.setItem(MODE_KEY, 'demo');
+    await act(async () => root.render(<Harness />));
+    const before = location.href;
+    const saved = localStorage.getItem(STORAGE_KEY);
+    await act(async () => current.setConfig({ ...config(), label: 'x'.repeat(81) }));
+    expect(location.href).toBe(before);
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(saved);
+    await act(async () => current.setConfig(config()));
+    expect(location.href).toBe(displayLink(config(), 'demo'));
   });
 
   it('loads the picker catalog without saving or subscribing to the example location', async () => {

@@ -3,6 +3,23 @@ import type { Origin, Place, Selection } from './types';
 
 export const validOrigin = (lat: number, lon: number) => Number.isFinite(lat) && Number.isFinite(lon) && lat >= 41.6 && lat <= 42.1 && lon >= -88 && lon <= -87.45;
 
+// A street can match hundreds of intersections. Keep stations such as
+// “Damen” and “Damen Blue” ahead of those results before applying the cap.
+export function findStopsByName(places: Place[], search: string, divvy: boolean) {
+  const query = search.trim().toLowerCase();
+  if (!query) return [];
+  const exact: Place[] = [];
+  const partial: Place[] = [];
+  for (const place of places) {
+    if (!divvy && place.kind === 'shared_station') continue;
+    const name = place.name.toLowerCase();
+    const withRoute = query.startsWith(name + ' ') && place.routes.some(route => name + ' ' + route.toLowerCase() === query);
+    if (name === query || withRoute) exact.push(place);
+    else if (name.includes(query)) partial.push(place);
+  }
+  return [...exact, ...partial].slice(0, 20);
+}
+
 export function nearbyLocationOptions(origin: Origin, places: Place[]) {
   const nearby = places.map(place => ({ ...place, distance: distanceMeters(origin, place) }))
     .filter(place => place.distance <= 1600)
