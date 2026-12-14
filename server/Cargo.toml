@@ -10,7 +10,7 @@ axum = { version = "0.8", features = ["ws"] }
 flate2 = "1"
 rusqlite = { version = "0.42", features = ["bundled", "functions", "hooks"] }
 tempfile = "3"
-sha2 = "0.10"
+sha2 = "0.11"
 dotenvy = "0.15"
 jiff = { version = "1.1", default-features = false, features = ["std", "serde", "static"] }
 prost = "0.14"
@@ -32,7 +32,7 @@ rustix = { version = "1", features = ["process"] }
 [build-dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 prost = "0.14"
 
 [dev-dependencies]
