@@ -12,9 +12,10 @@ const bundles = new Set(Object.values(manifest).flatMap(chunk => [
 for (const name of bundles) {
   if (!/^assets\/[\w-]+-[\w-]{8}\.(js|css)$/.test(name)) throw new Error(`Unexpected bundle name: ${name}`);
 }
-const pages = ['index.html', 'privacy.html', 'data-notices.html', 'favicon.svg'];
+const pages = ['index.html', 'privacy.html', 'data-notices.html'];
+const icons = ['favicon.svg', 'favicon.ico', 'apple-touch-icon.png'];
 const fonts = ['dm-sans-latin-variable.woff2', 'manrope-latin-variable.woff2', 'DM-Sans-OFL.txt', 'Manrope-OFL.txt'];
-const published = new Set([...pages, ...fonts.map(name => `fonts/${name}`), ...bundles]);
+const published = new Set([...pages, ...icons, ...fonts.map(name => `fonts/${name}`), ...bundles]);
 const missing = new Set(published);
 for (const entry of await readdir('dist', { recursive: true, withFileTypes: true })) {
   if (entry.isDirectory()) continue;

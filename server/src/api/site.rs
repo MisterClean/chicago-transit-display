@@ -10,6 +10,8 @@ const PUBLIC_FILES: &[&str] = &[
     "privacy.html",
     "data-notices.html",
     "favicon.svg",
+    "favicon.ico",
+    "apple-touch-icon.png",
     "sw.js",
     "fonts/dm-sans-latin-variable.woff2",
     "fonts/manrope-latin-variable.woff2",
@@ -28,6 +30,18 @@ pub(super) fn mount(mut router: Router<AppState>, root: &Path) -> Router<AppStat
         if file == "index.html" {
             for route in ["/", "/display", "/display/"] {
                 router = router.route_service(route, ServeFile::new(&path));
+            }
+        }
+        if file == "apple-touch-icon.png" {
+            // iOS can probe these names before reading the document's icon links.
+            // Serve the same pinned PNG even if an alias file exists on disk.
+            router =
+                router.route_service("/apple-touch-icon-precomposed.png", ServeFile::new(&path));
+            for size in [57, 72, 76, 114, 120, 144, 152, 167, 180, 240] {
+                for suffix in ["", "-precomposed"] {
+                    let alias = format!("/apple-touch-icon-{size}x{size}{suffix}.png");
+                    router = router.route_service(&alias, ServeFile::new(&path));
+                }
             }
         }
         router = router.route_service(&format!("/{file}"), ServeFile::new(path));
