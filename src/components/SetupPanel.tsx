@@ -217,10 +217,10 @@ function DisplaySettings({ config, setConfig, mode, setMode }: SettingsProps & P
     <div className="settings-intro"><h3>Display preferences</h3><p>Adjust theme, text size, and screen layout.</p></div>
     <label className="stacked-label">Display label<input id="display-label" value={config.label} maxLength={80} onChange={event => setConfig(current => ({ ...current, label: event.target.value }))} placeholder="Your neighborhood" /><span className="field-hint">A local label, like “River North” or “The lobby”. Omitted from display links.</span></label>
     <div className="setting-row"><div><strong>Board data</strong><span>Choose sample data or real schedules and connected providers.</span></div><div className="segmented-control"><button className={mode === 'demo' ? 'active' : ''} aria-pressed={mode === 'demo'} onClick={() => setMode('demo')}>Demo</button><button className={mode === 'live' ? 'active' : ''} aria-pressed={mode === 'live'} onClick={() => setMode('live')}>Live</button></div></div>
-    <div className="setting-row"><div><strong>View</strong><span>Choose how to compare departures.</span></div><div className="segmented-control">{displayViews.map(view => {
+    {designs[config.preferences.design ?? defaultDesign].views && <div className="setting-row"><div><strong>View</strong><span>Choose how to compare departures.</span></div><div className="segmented-control">{displayViews.map(view => {
       const selected = (config.preferences.view ?? 'board') === view;
       return <button key={view} className={selected ? 'active' : ''} aria-pressed={selected} onClick={() => preference('view', view)}>{view[0].toUpperCase() + view.slice(1)}</button>;
-    })}</div></div>
+    })}</div></div>}
     <div className="design-setting" role="group" aria-labelledby="design-title"><strong id="design-title">Theme</strong>
       <div className="design-choices">{designIds.map(id => {
         const { name, summary } = designs[id];

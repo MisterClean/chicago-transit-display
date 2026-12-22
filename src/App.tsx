@@ -16,6 +16,7 @@ import DisplayControls from './components/DisplayControls';
 import './styles.css';
 import './components/Frame.css';
 import './designs/rollsign.css';
+import './designs/concourse.css';
 
 function useViewport() {
   const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ChartGantt, ChevronDown, CircleHelp, LayoutGrid, List, Map, Maximize, Minimize, RefreshCw, Settings2 } from 'lucide-react';
+import { defaultDesign, designs } from '../lib/designs';
 import { displayViews, type BoardConfig } from '../lib/types';
 import type { useBoard } from '../lib/useBoard';
 
@@ -55,14 +56,14 @@ export default function DisplayControls({ config, setConfig, board, mode, setMod
       </button>
       <button aria-label="Data sources and about" title="Data sources and about" onClick={onAbout}><CircleHelp /></button>
     </div>
-    <div className="view-picker" role="group" aria-label="Display view">
+    {designs[config.preferences.design ?? defaultDesign].views && <div className="view-picker" role="group" aria-label="Display view">
       {displayViews.map(id => {
         const { name, Icon } = views[id];
         return <button key={id} aria-pressed={id === view} aria-label={name} title={name} onClick={() => update({ view: id })}>
           <Icon /><span>{name}</span>
         </button>;
       })}
-    </div>
+    </div>}
     <div className="display-actions">
       <button disabled={config.no_pin} onClick={() => update({ show_map: !show_map })} aria-pressed={show_map} aria-label="Map" title="Toggle neighborhood map"><Map /><span>Map</span></button>
       <button onClick={onSetup} aria-label="Customize" title="Customize"><Settings2 /><span>Customize</span></button>

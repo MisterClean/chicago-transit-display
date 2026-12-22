@@ -6,11 +6,11 @@ test.beforeEach(async ({ page }) => {
   await savedBoard(page);
 });
 
-for (const design of ['Station', 'Rollsign']) for (const theme of ['dark', 'light'] as const) {
+for (const design of ['Station', 'Rollsign', 'Concourse']) for (const theme of ['dark', 'light'] as const) {
   test(`board and settings meet automated accessibility checks in ${design} ${theme} mode`, async ({ page }) => {
     await page.route('https://api.protomaps.com/**', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': theme === 'dark' ? '#13242b' : '#eef0ee' } }] }) }));
     await page.goto('/');
-    if (theme === 'dark' || design === 'Rollsign') {
+    if (theme === 'dark' || design !== 'Station') {
       await page.getByRole('button', { name: 'Customize', exact: true }).click();
       await page.getByRole('tab', { name: 'Display', exact: true }).click();
       await page.getByRole('button', { name: design, exact: true }).click();

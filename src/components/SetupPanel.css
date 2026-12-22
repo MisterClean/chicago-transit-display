@@ -217,10 +217,10 @@
   .location-settings .input-action button { width: 100%; }
 }
 
-/* Theme choices show both designs in the current appearance. */
+/* Theme choices show each design in the current appearance. */
 .design-setting { display: grid; gap: 12px; padding-bottom: 21px; border-bottom: 1px solid var(--border); }
 .design-setting strong { font-size: 13px; font-weight: 500; }
-.design-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.design-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 12px; }
 .design-choice { display: flex; flex-direction: column; gap: 5px; padding: 9px 9px 13px; text-align: start; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .design-choice:hover { border-color: var(--muted); }
 .design-choice[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
@@ -242,3 +242,11 @@
 .preview-rollsign i { display: none; }
 .preview-rollsign b { display: flex; align-items: center; height: 100%; padding-inline: 9px; border-radius: 2px; font-weight: 750; background: var(--line); color: var(--ink); }
 .preview-rollsign em { font-size: 25px; font-weight: 800; }
+.preview-concourse { --paper: #000; grid-template-columns: repeat(3, 1fr); gap: 3px; height: 109px; padding: 8px; font-family: 'Inter', 'DM Sans', sans-serif; }
+:root[data-theme='light'] .preview-concourse { --paper: #e9e9e7; }
+.preview-concourse > span { height: auto; align-content: space-between; padding: 7px 6px 6px; border-top: 4px solid var(--line); background: #1b1b1b; }
+:root[data-theme='light'] .preview-concourse > span { background: #fff; color: #0d0d0d; }
+.design-preview.preview-concourse > span:nth-child(2) { background: #ffc917; color: #000; }
+.preview-concourse i { display: none; }
+.preview-concourse b { font-size: 11px; font-weight: 700; letter-spacing: -.03em; }
+.preview-concourse em { font-size: 44px; font-weight: 700; letter-spacing: -.05em; line-height: .75; text-align: start; }

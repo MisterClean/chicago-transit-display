@@ -1,16 +1,20 @@
 import type { BoardConfig } from './types';
 
-/** A design sets the board's typography, layout and color roles. Each one supports both
- *  appearances (`preferences.theme`). To add one, list it here and scope its
- *  stylesheet to `:root[data-design='…']`, as src/designs/rollsign.css does. */
+/** Each design supports both appearances (`preferences.theme`). Designs with
+ *  `views` restyle the shared Board, Panels and Timeline from a stylesheet. The
+ *  others replace the departures with their own component in DepartureBoard. */
 export const designs = {
   station: {
-    name: 'Station', summary: 'Platform signs with line badges and a station clock.',
+    name: 'Station', summary: 'Platform signs with line badges and a station clock.', views: true,
     chrome: { light: '#f4f6f7', dark: '#101215' },
   },
   rollsign: {
-    name: 'Rollsign', summary: 'Each row is the destination sign on the front of your train.',
+    name: 'Rollsign', summary: 'Each row is the destination sign on the front of your train.', views: true,
     chrome: { light: '#e6e9ea', dark: '#0a0b0c' },
+  },
+  concourse: {
+    name: 'Concourse', summary: 'A wall of signs. One turns yellow when it’s time to leave.', views: false,
+    chrome: { light: '#e9e9e7', dark: '#000000' },
   },
 } as const;
 

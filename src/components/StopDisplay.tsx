@@ -13,7 +13,7 @@ type Props = {
   onConfigure: () => void; axis?: ReturnType<typeof timelineScale>;
 };
 
-function ServiceMessage({ stop, now, onConfigure }: Props) {
+export function ServiceMessage({ stop, now, onConfigure }: Pick<Props, 'stop' | 'now' | 'onConfigure'>) {
   const { card, state } = stop;
   const expired = card.freshness && Date.parse(card.freshness.expires_at) <= now;
   if (state === 'unavailable') {

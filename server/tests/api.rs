@@ -233,9 +233,11 @@ async fn public_resources_preserve_their_cache_policy() {
         "fonts/dm-sans-latin-variable.woff2",
         "fonts/manrope-latin-variable.woff2",
         "fonts/big-shoulders-latin-variable.woff2",
+        "fonts/inter-latin-variable.woff2",
         "fonts/DM-Sans-OFL.txt",
         "fonts/Manrope-OFL.txt",
         "fonts/Big-Shoulders-OFL.txt",
+        "fonts/Inter-OFL.txt",
         "assets/maplibre-gl-worker-Ab_1-345.js",
         "assets/index-12345678.css",
     ];
