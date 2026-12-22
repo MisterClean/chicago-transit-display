@@ -9,11 +9,13 @@ import MobilityMap from './components/MobilityMap';
 import ImportReview from './components/ImportReview';
 import Onboarding from './components/Onboarding';
 import SetupPanel from './components/SetupPanel';
+import { applyDesign } from './lib/designs';
 import { useBoard } from './lib/useBoard';
 import StationHeader from './components/StationHeader';
 import DisplayControls from './components/DisplayControls';
 import './styles.css';
 import './components/Frame.css';
+import './designs/rollsign.css';
 
 function useViewport() {
   const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
@@ -27,12 +29,11 @@ function useViewport() {
 
 export default function App() {
   const data = useBoard();
-  const { needsLocation, config: { preferences: { theme } } } = data;
+  const { needsLocation, config: { preferences } } = data;
   useLayoutEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#f4f6f7' : '#101215');
+    applyDesign(preferences);
     document.title = needsLocation ? 'Set up your Chicago transit display' : 'Chicago transit display';
-  }, [needsLocation, theme]);
+  }, [needsLocation, preferences.design, preferences.theme]);
 
   if (data.pending) return <main className="import-page">
     <ImportReview key={window.location.hash} currentLabel={needsLocation ? undefined : data.config.label} {...data.pending} finish={data.reviewLink} />

@@ -1,0 +1,226 @@
+/* Rollsign
+   A row on the board looks like the sign on the front of the train: a solid
+   field of line color with the destination across it. Match the color, read the
+   name, board. Three rules keep it legible.
+
+   1. Color belongs to the lines. Everything else is ink on a neutral ground,
+      with amber kept for data that needs a second look.
+   2. The sign says which train, and the open ground beside it says when.
+   3. A sign is lit only when something is coming. Without a departure it goes
+      dark and keeps a small badge in the line color.
+
+   Big Shoulders was drawn for the City of Chicago. Its narrow letters fill the
+   height of a row, so long destinations stay large. */
+
+:root[data-design='rollsign'] {
+  --display: 'Big Shoulders', 'DM Sans', sans-serif;
+  --bg: #0a0b0c; --surface: #17191b; --surface-high: #26292c; --surface-low: #111314;
+  --text: #f7f5ef; --muted: #a3a8ab; --muted-bright: #c9cccc; --border: #373b3e;
+  --accent: #f7f5ef; --accent-ink: #0a0b0c; --highlight: #ffbf3c; --rule: #2b2f32;
+  --bus: #434b52; --round: .1em; --split: 2px; --part: clamp(6px, .95cqh, 20px);
+}
+:root[data-design='rollsign'][data-theme='light'] {
+  --bg: #e6e9ea; --surface: #f4f6f6; --surface-high: #d5dadc; --surface-low: #eef1f1;
+  --text: #121416; --muted: #4c565b; --muted-bright: #343c40; --border: #b0b9bd;
+  --accent: #121416; --accent-ink: #ffffff; --highlight: #7d4300; --rule: #c3cacd;
+  --green: #17593f; --danger: #a32e24; --bus: #1d2023;
+}
+
+[data-design='rollsign'] {
+  /* Buses run under a black curtain, leaving color to mean a rail line. The
+     inline route styles need the override. */
+  & .kind-bus_stop, & .kind-bus_stop .arrival-row, & .kind-bus_stop .no-estimate span {
+    --line: var(--bus) !important; --ink: #fff !important;
+  }
+
+  /* Header: a name and a time. */
+  & .intro-copy img, & .station-clock { display: none; }
+  & .board-intro { padding: .26em 0 .22em; }
+  & .intro-copy h1, & .board-clock time { font-family: var(--display); font-weight: 800; letter-spacing: -.008em; }
+  & .intro-copy h1 { font-size: 1.3em; line-height: 1.28; }
+  & .board-clock time { font-size: 1.3em; font-weight: 700; }
+  & .board-clock small { font: 600 .3em 'DM Sans', sans-serif; letter-spacing: 0; }
+  & .calendar { border: 0; padding-right: .5em; }
+
+  /* Controls stay monochrome. */
+  & .control-bar { border-color: var(--rule); }
+  & .view-picker button[aria-pressed=true], & .view-picker button[aria-pressed=true]:hover { background: var(--text); color: var(--bg); }
+  & .display-actions [aria-pressed=true] { color: var(--text); }
+
+  /* Column labels sit over the sign they describe. */
+  & .board-section { --grid: 14% 33% 22% 17.5% 13.5%; --pad: 1.5cqw; }
+  & .board-columns { border: 0; padding-block: .2em .75em; font-weight: 600; letter-spacing: .02em; text-transform: none; }
+  & .board-columns > :first-child { padding-left: var(--pad); }
+
+  /* The sign. Directions at one stop nearly touch, and stops stand apart. */
+  & .mobility-card + .mobility-card { border-top: 0; margin-top: var(--part); }
+  & .arrival-row { position: relative; isolation: isolate; overflow: clip; }
+  & .board-section .arrival-list .arrival-row + .arrival-row { border-top: 0; margin-top: var(--split); }
+  /* Directions share a stop's height evenly, whatever their status. */
+  & .arrival-row:not(:only-child) { min-height: 0; }
+  & .arrival-row::before {
+    content: ''; position: absolute; inset: 0; z-index: -1; grid-column: 1 / 4;
+    background: var(--line); border-radius: var(--round);
+  }
+  & .arrival-row > :is(.line-badge, .arrival-destination, .stop-copy) { color: var(--ink); }
+  & .line-badge { font-family: var(--display); font-weight: 750; letter-spacing: .005em; }
+  & .arrival-row .line-badge {
+    width: auto; justify-content: flex-start; background: none; border-radius: 0;
+    padding: 0 .3em 0 var(--pad); font-size: min(.95em, 2.55cqw); gap: .28em;
+  }
+  & .arrival-row .line-badge svg { width: .92em; height: .92em; }
+  & .arrival-row .long-route { font-size: .82em; }
+  /* Names shrink to stay on one line, down to a floor where they wrap. */
+  & .arrival-destination strong {
+    --fit: calc(var(--sign, 31cqw) / var(--chars) * 2.2);
+    font-family: var(--display); font-size: clamp(var(--least, 1.05em), var(--fit), var(--most, 1.5em));
+    font-weight: 780; letter-spacing: 0; line-height: 1; padding-bottom: .08em; margin-bottom: -.08em;
+  }
+  & .arrival-row :is(.repeat-name, .stop-copy h3) { color: inherit; font-weight: 560; }
+  & .arrival-row :is(.stop-detail, .card-footer, .stale) { color: inherit; font-weight: 600; }
+  & .arrival-row .card-footer { margin-top: .1em; }
+
+  & .departures { padding-bottom: .7rem; }
+
+  /* The answer: large, plain figures on open ground. */
+  & .next-time { color: var(--text); font-size: 1.95em; }
+  & .later-times { color: var(--muted-bright); font-size: 1.22em; }
+  & .later-times.multiple { font-size: .84em; }
+  & .arrival-time { letter-spacing: 0; line-height: 1; column-gap: .07em; }
+  & .arrival-time strong { display: inline-block; font-family: var(--display); font-weight: 800; }
+  & .later-times .arrival-time strong { font-weight: 600; }
+  & .arrival-time > span { font-size: max(.27em, 11px); font-weight: 600; letter-spacing: -.01em; color: var(--muted-bright); }
+  & .later-times .arrival-time { column-gap: .12em; }
+  & .later-times .arrival-time > span { font-size: max(.38em, 11px); }
+  & .arrival-time.absolute { font-size: .74em; }
+  & .time-word { font-size: .6em; }
+  & .arrival-time small { font-size: max(.2em, 12px); color: var(--highlight); margin-top: .1em; }
+  & .later-times .arrival-time small { font-size: max(.32em, 12px); }
+  & .card-alert { margin-block: .45em 0; }
+  & .event-exception, & .event-exception > span { color: var(--danger); }
+
+  /* No departure: the sign goes dark. */
+  & .service-card .stop-heading .line-badge { background: var(--line); }
+  & .board-section:not(.view-panels) .service-card { background: var(--surface); border-radius: var(--round); padding-inline: var(--pad); }
+}
+
+/* Signs and figures roll into place only when they change, so movement
+   on the board always means news. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-design='rollsign'] .arrival-row > :is(.line-badge, .arrival-destination, .stop-copy) { animation: rollsign-in .55s cubic-bezier(.2, .8, .2, 1) backwards; }
+  [data-design='rollsign'] .arrival-time strong { animation: rollsign-in .45s cubic-bezier(.2, .8, .2, 1) backwards; }
+  @keyframes rollsign-in { from { transform: translateY(70%); opacity: 0; } }
+}
+
+/* Two lines share the sign once the stop moves under the destination. */
+@container (max-width: 900px) {
+  [data-design='rollsign'] .view-board {
+    & .board-columns, & .arrival-row { grid-template-columns: 17% 42% 23% 18%; }
+    & .arrival-row::before { grid-column: 1 / 3; }
+    & .arrival-row .line-badge { font-size: min(.95em, 3.6cqw); }
+    & .arrival-destination strong { --sign: 40cqw; --least: .95em; --most: 1.14em; }
+    & .next-time { font-size: 1.72em; }
+    & .later-times { font-size: 1.12em; }
+    & .later-times.multiple { font-size: .7em; }
+    & .time-word { font-size: .5em; }
+  }
+}
+@container (max-width: 560px) {
+  [data-design='rollsign'] .view-board {
+    & .board-columns, & .arrival-row { grid-template-columns: 19% 41% 22% 18%; }
+    & .arrival-row .line-badge { font-size: 4.2cqw; gap: .2em; }
+    & .arrival-row .line-badge svg { display: none; }
+    & .arrival-time.absolute { font-size: .7em; }
+  }
+}
+
+/* Tall rows stack the line, destination and stop, so a portrait screen or a
+   board with one or two stops fills with type instead of empty color. */
+[data-design='rollsign'] .view-board.roomy {
+  & .mobility-card { --type: clamp(15px, min(4.7cqw, 15.5cqh / var(--rows)), 13rem); }
+  & .board-columns { grid-template-columns: 62% 21% 17%; }
+  & .board-columns > :first-child, & .board-columns > .stop-label { display: none; }
+  & .board-columns > :nth-child(2) { padding-left: 2.6cqw; }
+  & .arrival-row { grid-template: auto auto auto / 62% 21% 17%; align-content: center; }
+  & .arrival-row::before { grid-column: 1 / 2; }
+  & .arrival-row > :is(.line-badge, .arrival-destination, .stop-copy) { grid-column: 1; padding-inline: 2.6cqw .5em; }
+  & .arrival-row > .line-badge { grid-row: 1; justify-self: start; font-size: 1.05em; }
+  & .arrival-row .line-badge svg { display: initial; }
+  & .arrival-destination { grid-row: 2; }
+  & .arrival-destination strong { --sign: 57cqw; --least: 1.3em; --most: 2em; }
+  & .arrival-destination strong:has(+ .stale) { font-size: clamp(var(--least), var(--fit), var(--most)); }
+  & .arrival-row > .stop-copy { grid-row: 3; font-size: 1.05em; margin-top: .1em; }
+  & .next-time { grid-area: 1 / 2 / -1 / 3; font-size: 2.6em; }
+  & .later-times { grid-area: 1 / 3 / -1 / 4; font-size: 1.5em; }
+  & .later-times.multiple { font-size: 1.05em; flex-direction: column; align-items: end; }
+  & .arrival-time.absolute { font-size: .53em; flex-wrap: nowrap; }
+  & .time-word { font-size: .44em; }
+}
+
+/* Panels: the stop is a quiet heading and each destination is a sign. */
+[data-design='rollsign'] .view-panels {
+  & .departures > .mobility-card { background: none; box-shadow: none; border-radius: 0; margin: 0; }
+  & .stop-heading { background: none; color: var(--text); padding: .1em 0 .3em; border-radius: 0; gap: .4em; }
+  & .stop-heading .line-badge { background: var(--line); color: var(--ink); padding: .16em .42em; border-radius: .14em; font-size: .84em; }
+  & .stop-heading .stop-copy { border: 0; padding: 0; }
+  & .stop-heading h3 { font-size: .74em; font-weight: 620; }
+  & .stop-detail { color: var(--muted); }
+  & .stop-detail .stale { color: var(--highlight); }
+  & .arrival-row { margin: 0; padding: 0; grid-template-columns: minmax(0, 1fr) 6.1em; column-gap: 0; }
+  & .arrival-row + .arrival-row { margin-top: var(--split); }
+  & .arrival-row::before { grid-column: 1 / 2; }
+  & .arrival-row.multiline { grid-template-columns: 4em minmax(0, 1fr) 6.1em; }
+  & .arrival-row.multiline::before { grid-column: 1 / 3; }
+  & .toward { display: none; }
+  & .arrival-row .line-badge { font-size: .95em; padding-left: .55em; }
+  & .arrival-destination { grid-column: 1; padding-left: .7em; }
+  & .multiline .arrival-destination { grid-column: 2; padding-left: 0; }
+  & .arrival-destination strong { --sign: calc(var(--panel) - 7.4em); --least: 1.15em; --most: 1.62em; }
+  & .multiline strong { --sign: calc(var(--panel) - 11em); }
+  & .next-time { grid-column: -2; font-size: 2em; }
+  & .later-times { grid-column: -2; font-size: .92em; }
+  & .later-times::before { font-size: .62em; font-weight: 550; }
+  & .full-panel .arrival-list { gap: var(--split) var(--panel-gap); }
+  & .full-panel .arrival-list .arrival-row:nth-child(n) { border: 0; margin: 0; padding: 0; }
+  & .service-message { background: var(--surface); border-radius: var(--round); flex: 1; margin: 0; padding: .4em .8em; display: grid; align-content: center; }
+}
+
+/* Timeline: the route runs out of its sign, and white stations mark each train. */
+[data-design='rollsign'] .view-timeline {
+  --grid: 13% 27% auto;
+  &.has-later { --grid: 13% 27% auto 11%; }
+  & .arrival-row::before { grid-column: 1 / 3; }
+  & .arrival-row .line-badge { font-size: min(.88em, 2.3cqw); }
+  & .arrival-destination { font-size: .82em; }
+  & .arrival-destination strong { --sign: 26cqw; --least: 1em; --most: 1.42em; }
+  & .stop-copy { font-size: .74em; margin-top: .1em; }
+  & .ticks { letter-spacing: 0; }
+  & .ticks :first-child { color: var(--text); }
+  & .track { border-color: var(--rule); }
+  & .track-rail { left: calc(var(--inset) * -1); height: .3em; border-radius: 0 1em 1em 0; background: var(--line); }
+  & .track-point, & .track-point:nth-child(2) { width: .74em; height: .74em; background: #fff; color: var(--text); box-shadow: 0 0 0 .13em #0a0b0c; }
+  & .track-rail, & .track-point { top: 76%; }
+  & .track-point .arrival-time { bottom: 125%; font-size: 1.14em; padding-inline: .1em; background: var(--bg); }
+  & .track-point .arrival-time small { position: static; transform: none; flex-basis: auto; font-size: max(.27em, 10px); margin: 0; }
+  & .track-exceptions { padding-left: var(--inset); font-size: .95em; }
+  & .track-point:not(:nth-child(2)) .arrival-time { color: var(--muted-bright); font-size: 1em; }
+  & .track-point:not(:nth-child(2)) .arrival-time strong { font-weight: 620; }
+  & .track-cluster > :first-child { color: var(--text); }
+  & .beyond { font-size: .84em; }
+}
+
+/* On a phone the sign becomes a strip above its own track. */
+@container (max-width: 550px) {
+  [data-design='rollsign'] .view-timeline {
+    & .arrival-row { padding-top: 0; }
+    & .arrival-row::before { grid-area: 1 / 1 / 2 / -1; }
+    & .arrival-row .line-badge { font-size: 4.2cqw; padding-block: .3em; }
+    & .arrival-destination { font-size: .92em; }
+    & .stop-copy { font-size: .72em; margin: 0; padding: .3em .6em .3em 0; }
+    & .track-rail { left: 0; border-radius: 1em; }
+    & .beyond { font-size: .9em; }
+  }
+}
+
+[data-design='rollsign'] :is(.neighborhood-map, .divvy-group) { border-radius: .2rem; }
+[data-design='rollsign'] .divvy-group { border-color: transparent; }

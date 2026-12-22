@@ -216,3 +216,29 @@
   .location-settings .input-action input { flex-basis: 100%; }
   .location-settings .input-action button { width: 100%; }
 }
+
+/* Theme choices show both designs in the current appearance. */
+.design-setting { display: grid; gap: 12px; padding-bottom: 21px; border-bottom: 1px solid var(--border); }
+.design-setting strong { font-size: 13px; font-weight: 500; }
+.design-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.design-choice { display: flex; flex-direction: column; gap: 5px; padding: 9px 9px 13px; text-align: start; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.design-choice:hover { border-color: var(--muted); }
+.design-choice[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.design-choice > strong { font-weight: 600; padding: 6px 4px 0; }
+.design-choice > small { font-size: 11px; line-height: 1.5; color: var(--muted); padding-inline: 4px; }
+.design-preview { --paper: #101215; --type: #f3f5f7; --time: #ffda44; --hair: #373b42; display: grid; width: 100%; padding: 11px 12px; border-radius: 4px; background: var(--paper); color: var(--type); line-height: 1; }
+:root[data-theme='light'] .design-preview { --paper: #f4f6f7; --type: #13161b; --time: #154e99; --hair: #c3c9cd; }
+.design-preview > span { display: grid; align-items: center; height: 29px; }
+.design-preview em { font-style: normal; text-align: end; }
+.preview-station { outline: 1px solid var(--hair); outline-offset: -1px; }
+.preview-station > span { grid-template-columns: 26px 1fr 24px; gap: 9px; font-size: 13px; }
+.preview-station > span + span { border-top: 1px solid var(--hair); }
+.preview-station i { height: 13px; border-radius: 2px; background: var(--line); }
+.preview-station b { font-weight: 600; letter-spacing: -.03em; }
+.preview-station em { font-weight: 660; color: var(--time); }
+.preview-rollsign { --paper: #0a0b0c; --type: #f7f5ef; gap: 3px; padding-block: 8px; }
+:root[data-theme='light'] .preview-rollsign { --paper: #e6e9ea; --type: #121416; }
+.preview-rollsign > span { grid-template-columns: 1fr 34px; font-family: 'Big Shoulders', 'DM Sans', sans-serif; font-size: 22px; }
+.preview-rollsign i { display: none; }
+.preview-rollsign b { display: flex; align-items: center; height: 100%; padding-inline: 9px; border-radius: 2px; font-weight: 750; background: var(--line); color: var(--ink); }
+.preview-rollsign em { font-size: 25px; font-weight: 800; }

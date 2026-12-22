@@ -78,6 +78,19 @@ describe('portable board configuration', () => {
     expect(new URL(displayLink(board, mode)).hash).toBe(hash);
   });
 
+  it('shares the Rollsign theme with either appearance and keeps Station links unchanged', () => {
+    const station = '#train=41320:Brown&theme=dark';
+    expect(linkFromHash(station)!.board.preferences.design).toBeUndefined();
+    for (const hash of ['#train=41320:Brown&design=rollsign', '#train=41320:Brown&design=rollsign&theme=dark']) {
+      const { board, mode } = linkFromHash(hash)!;
+      expect(board.preferences.design).toBe('rollsign');
+      expect(new URL(displayLink(board, mode)).hash).toBe(hash);
+      expect(importConfig(serializeConfig(board)).preferences.design).toBe('rollsign');
+      const back = { ...board, preferences: { ...board.preferences, design: 'station' as const } };
+      expect(new URL(displayLink(back, mode)).hash).toBe(hash.replace('&design=rollsign', ''));
+    }
+  });
+
   it('round-trips mixed providers, escaped delimiters and every non-default option', () => {
     const hash = '#metra=CUS:BNSF&bus=769&divvy=dock-1::3&stop=future%3A42:A%3AB%26C%2B%25%23%3D:4'
       + '&view=timeline&theme=dark&clock=24h&units=metric&alerts=off&scale=1.2&orientation=portrait&mode=demo';
@@ -101,7 +114,7 @@ describe('portable board configuration', () => {
     for (const hash of [
       '#train=', '#bus=:77', '#bus=769:65:6', '#train=41320:Red:2:1', '#bus=769:%ZZ', '#train=bad%20id',
       '#theme=dark', '#bus=769&stops=none', '#bus=769&view=map', '#bus=769&mode=demo&mode=live',
-      '#bus=769&theme=dark&theme=light', '#bus=769&alerts=yes', '#bus=769&scale=2', '#bus=769&mode=test',
+      '#bus=769&theme=dark&theme=light', '#bus=769&design=neon', '#bus=769&alerts=yes', '#bus=769&scale=2', '#bus=769&mode=test',
       '#bus=769&label=private', '#bus=769&origin=42', '#bus=769&show_map=true', '#bus=769&destination=home',
       '#' + Array(13).fill('bus=769').join('&'),
     ]) {

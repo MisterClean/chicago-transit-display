@@ -50,9 +50,22 @@ With a pin set, select **Map** alongside any view. Choose **Load map** to allow 
 
 On hosts with **Divvy** enabled, use **Connections → Divvy** to pin a dock or search for nearby e-bikes and scooters. The first dock and up to two searches stay visible while transit pages rotate. A dash means the count is unknown. Zero means none were available. **Last known** marks an older report.
 
+### Choose a theme
+
+Pick a theme under **Customize → Display**. Both work in every view, with a **Light** or **Dark** appearance.
+
+| Station | Rollsign |
+| --- | --- |
+| [![Station theme with line badges, thin rules and a station clock.](docs/board.png)](docs/board.png) | [![Rollsign theme. Each departure is a solid band of line color with a large destination, and minutes beside it.](docs/rollsign.png)](docs/rollsign.png) |
+| Line badges and a station clock on a quiet grid. | Each row is the destination sign on the front of your train. |
+
+In **Rollsign**, color belongs to the rail lines, and CTA buses are charcoal. A stop with no departures goes dark. Signs and minutes roll when they change, unless reduced motion is on. The map keeps its own colors, so bus stops there stay blue.
+
+To add another theme, list it in [`designs.ts`](src/lib/designs.ts) and write a stylesheet like [`rollsign.css`](src/designs/rollsign.css).
+
 ### Put it on the wall
 
-Choose a theme, text size, and orientation under **Customize → Display**. Close settings and select the fullscreen icon for **Display mode**. Pages rotate every 25 seconds unless reduced motion is on. Tap to bring back the controls, select **Pause rotation** to hold a page, or press **Esc** to exit. Check the device’s sleep settings for unattended use.
+Choose an appearance, text size, and orientation under **Customize → Display**. Close settings and select the fullscreen icon for **Display mode**. Pages rotate every 25 seconds unless reduced motion is on. Tap to bring back the controls, select **Pause rotation** to hold a page, or press **Esc** to exit. Check the device’s sleep settings for unattended use.
 
 ### Share a board
 
@@ -66,7 +79,7 @@ You can edit the part after `#` directly. For example, this link shows the Brown
 
 - Use `train`, `bus`, `metra` or `divvy` with the station or stop ID. Reorder or remove entries to change the board. Use `stops=none` for an empty board.
 - The route and arrival limit are optional. `train=41320` shows all lines, `train=41320:Brown:3` shows three Brown Line arrivals per direction and `train=41320::3` shows three per direction for all lines. The default limit is two.
-- Append `&view=timeline` or `&view=panels` to switch views. Other options include `theme=dark`, `clock=24h`, `units=metric`, `alerts=off`, `scale=1.2`, `orientation=portrait` and `mode=demo`. The app leaves default values out of the URL.
+- Append `&view=timeline` or `&view=panels` to switch views. Other options include `design=rollsign`, `theme=dark`, `clock=24h`, `units=metric`, `alerts=off`, `scale=1.2`, `orientation=portrait` and `mode=demo`. The app leaves default values out of the URL.
 
 The browser saves your full board in local storage. Reload your current link or open the site without a link to keep your label, typed destinations, pin, map settings and nearby ride searches. These details stay out of the address bar. Anyone with the link can read the stops and routes, which may reveal your area.
 

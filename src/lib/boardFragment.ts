@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import { defaultDesign } from './designs';
 import { displayLinkSchema } from './schema';
 import type { DataMode } from './types';
 
@@ -14,7 +15,7 @@ const stopPrefixes = new Map([
 // These defaults are part of the link format, independent of local settings.
 const defaultLimit = 2;
 const defaults = {
-  view: 'board', theme: 'light', clock: '12h', units: 'imperial', alerts: 'on',
+  view: 'board', design: defaultDesign as string, theme: 'light', clock: '12h', units: 'imperial', alerts: 'on',
   scale: '1', orientation: 'auto', mode: 'live',
 };
 
@@ -32,7 +33,7 @@ function formatStop([place, limit, route]: PublicBoard['stops'][number]): string
 export function formatBoardFragment({ stops, preferences }: PublicBoard, mode: DataMode): string {
   const fields = stops.length ? stops.map(formatStop) : ['stops=none'];
   const options = {
-    view: preferences.view ?? defaults.view, theme: preferences.theme, clock: preferences.time_format,
+    view: preferences.view ?? defaults.view, design: preferences.design ?? defaults.design, theme: preferences.theme, clock: preferences.time_format,
     units: preferences.distance_unit ?? defaults.units, alerts: preferences.show_alerts ? 'on' : 'off',
     scale: String(preferences.text_scale), orientation: preferences.orientation, mode,
   };
@@ -68,13 +69,13 @@ export function parseBoardFragment(hash: string): { data: PublicBoard; mode: Dat
     }
   }
   if (seen.has('stops') !== (stops.length === 0)) throw new Error('Specify stops or stops=none.');
-  const { view, theme, clock, units, alerts, scale, orientation, mode } = options;
+  const { view, design, theme, clock, units, alerts, scale, orientation, mode } = options;
   if ((mode !== 'live' && mode !== 'demo') || (alerts !== 'on' && alerts !== 'off') || !/^\d+(\.\d+)?$/.test(scale)) {
     throw new Error('Invalid display option.');
   }
   const data = displayLinkSchema.parse({
     stops, preferences: {
-      view, theme, time_format: clock, distance_unit: units, show_alerts: alerts === 'on',
+      view, design: design === defaults.design ? undefined : design, theme, time_format: clock, distance_unit: units, show_alerts: alerts === 'on',
       text_scale: Number(scale), orientation,
     },
   });

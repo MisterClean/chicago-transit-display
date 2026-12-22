@@ -1,3 +1,4 @@
+import { designIds } from './designs';
 import { displayViews } from './types';
 import { z } from 'zod';
 
@@ -9,6 +10,7 @@ const limit = z.number().int().min(1).max(5);
 // Only fields in this schema can travel in an automatic display link.
 const sharedPreferences = z.object({
   distance_unit: z.enum(['imperial', 'metric']).optional(), view: z.enum(displayViews).optional(),
+  design: z.enum(designIds).optional(),
   theme: z.enum(['dark', 'light']), time_format: z.enum(['12h', '24h']), show_alerts: z.boolean(),
   text_scale: z.number().min(0.85).max(1.5), orientation: z.enum(['auto', 'landscape', 'portrait']),
 });

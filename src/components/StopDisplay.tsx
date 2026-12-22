@@ -1,4 +1,5 @@
 import { ArrowRight, ArrowUpRight, Clock3, MapPin, TriangleAlert } from 'lucide-react';
+import type { CSSProperties } from 'react';
 import { directionLabel, stopName } from '../lib/location';
 import { distanceMeters, formatDistance } from '../lib/format';
 import type { Stop } from '../lib/display';
@@ -67,7 +68,7 @@ export default function StopDisplay(props: Props) {
       {(!panels || multipleLines) && <LineBadge card={card} route={group.route} />}
       {panels && !multipleLines && <ArrowRight className="toward" strokeWidth={2.4} />}
       <div className="arrival-destination">
-        <strong title={group.destination}>{group.destination}</strong>
+        <strong title={group.destination} style={{ '--chars': Math.max(1, group.destination.length) } as CSSProperties}>{group.destination}</strong>
         {(scheduled || group.events.every(event => event.time_basis === 'schedule')) && scheduleLabel}
         {state === 'stale' && !panels && <span className="stale">Stale data</span>}
       </div>

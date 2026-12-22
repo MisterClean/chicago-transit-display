@@ -1,7 +1,7 @@
 import ImportReview from './ImportReview';
 import { setMapAccess, useMapAccess } from '../lib/mapAccess';
 import { sharedMobility } from '../lib/features';
-import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type SetStateAction } from 'react';
 import {
   ArrowDown, ArrowRight, ArrowUp, Bike, Bus, Check, Copy, Download, Link2,
   Expand, FileUp, MapPin, Monitor, Plus, Search, ShieldCheck,
@@ -13,6 +13,7 @@ import { useLocationDraft } from '../lib/useLocationDraft';
 import { metraDisclaimer, stationDataDate } from '../lib/data-notices';
 import { exportConfig, importConfig, displayLink, pinnedDisplayLink, MAX_CONFIG_BYTES, MODE_KEY, STORAGE_KEY } from '../lib/config';
 import { distanceMeters, formatDistance } from '../lib/format';
+import { defaultDesign, designIds, designs } from '../lib/designs';
 import { displayViews } from '../lib/types';
 import type { BoardConfig, Catalog, Place, PlaceKind, Provider } from '../lib/types';
 
@@ -220,6 +221,19 @@ function DisplaySettings({ config, setConfig, mode, setMode }: SettingsProps & P
       const selected = (config.preferences.view ?? 'board') === view;
       return <button key={view} className={selected ? 'active' : ''} aria-pressed={selected} onClick={() => preference('view', view)}>{view[0].toUpperCase() + view.slice(1)}</button>;
     })}</div></div>
+    <div className="design-setting" role="group" aria-labelledby="design-title"><strong id="design-title">Theme</strong>
+      <div className="design-choices">{designIds.map(id => {
+        const { name, summary } = designs[id];
+        return <button key={id} className="design-choice" aria-label={name} aria-describedby={`design-${id}`}
+          aria-pressed={(config.preferences.design ?? defaultDesign) === id} onClick={() => preference('design', id)}>
+          <span className={`design-preview preview-${id}`} aria-hidden="true">
+            {[['#62361b', '#fff', 'Kimball', 3], ['#00a1de', '#000', 'O’Hare', 5], ['#c60c30', '#fff', 'Howard', 8]].map(([line, ink, place, time]) =>
+              <span key={line} style={{ '--line': line, '--ink': ink } as CSSProperties}><i /><b>{place}</b><em>{time}</em></span>)}
+          </span>
+          <strong>{name}</strong><small id={`design-${id}`}>{summary}</small>
+        </button>;
+      })}</div>
+    </div>
     <div className="setting-row"><div><strong>Appearance</strong><span>Make it comfortable for your space.</span></div><div className="segmented-control"><button className={config.preferences.theme === 'dark' ? 'active' : ''} aria-pressed={config.preferences.theme === 'dark'} onClick={() => preference('theme', 'dark')}>Dark</button><button className={config.preferences.theme === 'light' ? 'active' : ''} aria-pressed={config.preferences.theme === 'light'} onClick={() => preference('theme', 'light')}>Light</button></div></div>
     <div className="setting-row"><div><strong>Distance units</strong><span>Feet and miles or meters and kilometers.</span></div>
       <div className="segmented-control">{(['imperial', 'metric'] as const).map(unit => {
