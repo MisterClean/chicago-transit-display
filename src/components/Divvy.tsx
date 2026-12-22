@@ -17,7 +17,7 @@ function Bearing({ from, to }: { from: Origin; to: Origin }) {
   return direction && <span className="bearing"><ArrowUp aria-hidden="true" style={{ transform: `rotate(${direction.degrees}deg)` }} />{direction.heading}</span>;
 }
 
-function availabilityMessage({ card, config, now, online }: Props, count: number) {
+export function availabilityMessage({ card, config, now, online }: Omit<Props, 'rides'>, count: number) {
   const state = cardState(card, now, online);
   if (state === 'unavailable') {
     if (card.state === 'removed') return 'Station removed';

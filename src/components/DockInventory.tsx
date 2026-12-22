@@ -1,7 +1,7 @@
 import { cardState } from '../lib/presentation';
 import type { BoardCard } from '../lib/types';
 
-function observationAge(card: BoardCard, now: number) {
+export function observationAge(card: BoardCard, now: number) {
   const stamp = card.freshness?.source_observed_at ?? card.freshness?.fetched_at;
   if (!stamp) return '';
   const seconds = Math.max(0, Math.floor((now - Date.parse(stamp)) / 1000));

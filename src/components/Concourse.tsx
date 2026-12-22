@@ -6,7 +6,7 @@ import { directionLabel, stopName } from '../lib/location';
 import type { Stop } from '../lib/display';
 import type { BoardConfig, TransitEvent } from '../lib/types';
 import type { Ride } from '../lib/divvy';
-import Divvy from './Divvy';
+import RideSign from './RideSign';
 import LineBadge, { lineStyle } from './LineBadge';
 import { ServiceMessage } from './StopDisplay';
 
@@ -65,7 +65,7 @@ function Sign({ stop, group, first, config, now, online }: Omit<Props, 'stops' |
 export default function Concourse({ stops, ...props }: Props) {
   return <>{stops.map(stop => {
     const { card } = stop;
-    if (card.provider_id === 'divvy') return <div className="sign sign-divvy divvy-group" key={card.id}><Divvy {...props} card={card} /></div>;
+    if (card.provider_id === 'divvy') return <RideSign {...props} key={card.id} card={card} />;
     if (stop.groups.length) return stop.groups.map((group, index) =>
       <Sign {...props} key={JSON.stringify([card.id, group.route, group.destination])} stop={stop} group={group} first={!index} />);
     const route = stop.selection?.route ?? (card.place?.routes.length === 1 ? card.place.routes[0] : card.provider_id === 'metra' ? 'Metra' : 'CTA');

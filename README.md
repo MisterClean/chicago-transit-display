@@ -56,12 +56,13 @@ Pick a theme under **Customize → Display**. Each has a **Light** and **Dark** 
 
 **Concourse** answers one question from across the room: do I go now, and which one?
 
-[![Concourse theme. Six signs in a grid, each with a line, a destination and a very large number of minutes. Signs to leave for now are solid yellow.](docs/concourse.png)](docs/concourse.png)
+[![Concourse theme. Six signs in a grid, each with a line, a destination and a very large number of minutes. Signs to leave for now are solid yellow. A row below shows a Divvy station, the nearest e-bike and the nearest scooter.](docs/concourse.png)](docs/concourse.png)
 
 - Each direction is one sign, and the largest number is the next departure you can reach on foot.
 - A sign turns **yellow** when it’s time to leave. Stale readings never turn yellow.
 - Walking time is an estimate from your pin along Chicago’s street grid at 80 meters a minute. It leaves out stairs, signals and platforms. Without a pin, yellow means the train or bus is arriving.
 - Stops more than 25 minutes away show departures without walking advice.
+- **Divvy** gets a fixed row along the bottom. A station shows how many bikes are ready, then electric, pedal and free docks. E-bikes and scooters show the walk to the nearest one, then the next two. These signs never turn yellow, because bikes don’t depart.
 - Concourse has its own layout, so the Board, Panels and Timeline buttons are hidden.
 
 | Station | Rollsign |

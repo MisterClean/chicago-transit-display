@@ -5,11 +5,12 @@ import DepartureBoard from './components/DepartureBoard';
 import { chicagoDataDisclaimer, metraDisclaimer, stationDataDate } from './lib/data-notices';
 import { nearbyRides } from './lib/divvy';
 import Divvy from './components/Divvy';
+import RideSign from './components/RideSign';
 import MobilityMap from './components/MobilityMap';
 import ImportReview from './components/ImportReview';
 import Onboarding from './components/Onboarding';
 import SetupPanel from './components/SetupPanel';
-import { applyDesign } from './lib/designs';
+import { applyDesign, defaultDesign, designs } from './lib/designs';
 import { useBoard } from './lib/useBoard';
 import StationHeader from './components/StationHeader';
 import DisplayControls from './components/DisplayControls';
@@ -68,7 +69,8 @@ function Display({ data }: { data: ReturnType<typeof useBoard> }) {
   const transit = cards.some(card => card.provider_id !== 'divvy');
   const dock = cards.find(card => card.kind === 'shared_station');
   const nearby = transit ? [...(dock ? [dock] : []), ...cards.filter(card => card.kind === 'vehicles').slice(0, 2)] : [];
-  const shelf = nearby.length > 0 && <section className="divvy-shelf" aria-label="Nearby Divvy bikes and scooters">
+  const signs = !designs[config.preferences.design ?? defaultDesign].views;
+  const shelf = nearby.length > 0 && !signs && <section className="divvy-shelf" aria-label="Nearby Divvy bikes and scooters">
     <div className="divvy-group">{nearby.map(card => <Divvy key={card.id} {...{ card, rides, config, now, online }} />)}</div>
   </section>;
   useEffect(() => {
@@ -135,6 +137,9 @@ function Display({ data }: { data: ReturnType<typeof useBoard> }) {
         </aside>}
       </div>
       {!config.preferences.show_map && shelf}
+      {signs && nearby.length > 0 && <section className="sign-band" aria-label="Nearby Divvy bikes and scooters">
+        {nearby.map(card => <RideSign key={card.id} {...{ card, rides, config, now, online }} />)}
+      </section>}
     </main>
 
     <footer inert={setupOpen || infoOpen}>

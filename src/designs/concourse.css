@@ -81,3 +81,50 @@
 .sign.is-dark .service-message { position: absolute; inset: auto 0 calc(var(--u) * 1.1); text-align: start; font-size: calc(var(--u) * 1.15); color: var(--muted-bright); }
 .sign.is-dark .service-message small { font-size: .8em; }
 @media (max-width: 660px) { [data-design='concourse'] .calendar { display: none; } }
+
+/* Bikes and scooters. The wall above says when; this row says whether one is
+   there. It stays put while the transit pages turn. */
+.sign-band { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: clamp(5px, .55vw, 16px); height: clamp(112px, 17vh, 420px); margin-top: clamp(5px, .55vw, 16px); }
+.sign > .ride {
+  --u: min(4.6cqw, 6.6cqh); margin: 0; height: 100%; display: grid; font-size: var(--u);
+  grid-template: 'line line' auto 'name name' auto 'figure notes' 1fr / 1fr 38cqw;
+  padding-bottom: calc(var(--u) * 1.1);
+}
+.ride-line { grid-area: line; font-size: var(--u); }
+.ride-name { grid-area: name; margin-inline: 1.1em; min-width: 0; }
+.ride .sign-figure, .ride .sign-word { grid-area: figure; align-self: end; margin-left: calc(var(--u) * 1.1); }
+.ride .sign-notes { grid-area: notes; align-self: end; }
+.sign.is-quiet .sign-word { color: var(--muted-bright); }
+.sign-figure > span { white-space: nowrap; }
+.ride .sign-notes i { font-style: normal; white-space: pre; }
+.ride .sign-notes span > span { display: inline-block; white-space: nowrap; }
+@container (max-aspect-ratio: 2.2) {
+  .ride .sign-notes span > span { display: block; }
+  .ride .sign-notes i { display: none; }
+}
+
+@container (min-aspect-ratio: 2.2) {
+  .sign > .ride {
+    --u: min(3.9cqw, 11cqh); column-gap: calc(var(--u) * .8);
+    grid-template: 'line name' auto 'figure name' 1fr 'figure notes' auto / 45cqw minmax(0, 1fr);
+    padding-bottom: calc(var(--u) * .9);
+  }
+  .ride-name { margin: calc(var(--u) * .55) calc(var(--u) * .8) 0 0; }
+  .ride h3 { margin: 0; font-size: clamp(var(--u) * 1.05, 48cqw / var(--chars) * 1.75, var(--u) * 1.5); }
+  .ride .sign-figure strong { font-size: 6em; }
+  .ride .sign-word { font-size: calc(var(--u) * 1.7); }
+}
+/* A phone stacks them as strips: which, where, how many. */
+@container (min-aspect-ratio: 5) {
+  .sign > .ride { --u: min(3.5cqw, 24cqh); grid-template: 'line name figure' 1fr / auto minmax(0, 1fr) auto; align-items: center; column-gap: calc(var(--u) * .9); padding: 0 calc(var(--u) * .9) 0 0; }
+  .ride-line, .ride .line-badge { height: 100%; }
+  .ride .line-badge { padding-block: 0; padding-inline: 1em; }
+  .ride .line-badge > span, .ride .sign-notes { display: none; }
+  .ride .line-badge svg { display: block; width: 1.7em; height: 1.7em; }
+  .ride-name { margin: 0; }
+  .ride h3 { font-size: calc(var(--u) * 1.1); line-height: 1.05; }
+  .ride .sign-figure, .ride .sign-word { align-self: center; margin: 0; }
+  .ride .sign-figure strong { font-size: 2.7em; }
+  .ride .sign-word { font-size: calc(var(--u) * 1.2); }
+}
+@media (max-width: 660px) { .sign-band { grid-auto-flow: row; grid-auto-rows: 52px; height: auto; } }

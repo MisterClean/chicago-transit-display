@@ -7,11 +7,15 @@ const farthestWalk = 25;
 /** Minutes of slack in which the board says to go. */
 const goWindow = 1;
 
+export function gridMinutes(from: Origin, to: Origin) {
+  const corner = { lat: to.lat, lon: from.lon };
+  return Math.max(1, Math.ceil((distanceMeters(from, corner) + distanceMeters(corner, to)) / metersPerMinute));
+}
+
 /** Chicago's streets run on a compass grid, so measure along both axes
  *  rather than through the block. Too far to walk returns undefined. */
 export function walkMinutes(from: Origin, to: Origin) {
-  const corner = { lat: to.lat, lon: from.lon };
-  const minutes = Math.max(1, Math.ceil((distanceMeters(from, corner) + distanceMeters(corner, to)) / metersPerMinute));
+  const minutes = gridMinutes(from, to);
   return minutes <= farthestWalk ? minutes : undefined;
 }
 
