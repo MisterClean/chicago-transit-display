@@ -42,6 +42,7 @@ Two editions, the downloaded ZIP and SQLite's temporary tables can coexist durin
 | --- | --- |
 | Runtime secrets | Set `CTA_GTFS_RT_API_KEY` and `CTA_DAILY_BUDGET` to the allowance available for this service. A shared key needs headroom for its other users. A zero budget pauses acquisition. Remove the CTA key to switch CTA cards to published schedules. |
 | Files | The image sets `DATA_DIR=/data`, `SQLITE_TMPDIR=/data` and `STATIC_DIR=/app/dist`. |
+| CTA map forecasts | Set `CTA_MOTION_DIR=/app/cta-motion` to enable the [model built into the image](../docs/cta-motion.md#production). It shares the existing Vehicle Positions feed and budget. |
 | Optional providers | Shared mobility is included in the browser by default and needs `DIVVY_ENABLED=true` on the server for live data. For a transit-only release, build with `VITE_DIVVY_ENABLED=false` and leave the server flag off. Address search requires both `GEOCODIO_API_KEY` and a positive `GEOCODIO_DAILY_BUDGET`. |
 | Map | Supply the origin-restricted public `VITE_PROTOMAPS_API_KEY` at build time, or use `VITE_MAP_STYLE_URL` plus the style's HTTPS origins in the runtime `MAP_ORIGINS` allowlist. Stop names, times and routes remain available without tiles. |
 | Ingress | Keep one replica and use HTTPS. Set `TRUST_RAILWAY_EDGE=true` only with Railway as the exclusive trusted ingress. The global request budget applies independently of client identity. |

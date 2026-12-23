@@ -2,6 +2,38 @@ use super::*;
 use crate::domain::Freshness;
 use jiff::{Timestamp, civil::date};
 
+#[test]
+#[ignore = "requires the release image's generated CTA motion files"]
+fn packaged_motion_model() -> Result<(), Error> {
+    let dir = std::env::var_os("CTA_MOTION_DIR").ok_or("need CTA_MOTION_DIR")?;
+    let model = Model::load(Path::new(&dir))?;
+    let today = CHICAGO.to_datetime(Timestamp::now()).date();
+    let day = model
+        .days
+        .get(&today.strftime("%Y%m%d").to_string())
+        .ok_or("CTA forecast calendar does not cover today")?;
+    let mut bus = false;
+    let mut rail = false;
+    for trip in model.trips.values().flat_map(Trips::candidates) {
+        if !day.active[trip.service as usize] {
+            continue;
+        }
+        let route = &model.routes[trip.route as usize];
+        if route.speeds.local.is_empty() {
+            continue;
+        }
+        if crate::domain::route_color(&crate::domain::route_name(&route.id)).is_some() {
+            rail |= !model.shapes[trip.shape as usize].platforms.is_empty();
+        } else {
+            bus = true;
+        }
+        if bus && rail {
+            return Ok(());
+        }
+    }
+    Err("missing active bus or rail trips with speed profiles and rail platforms".into())
+}
+
 fn model() -> Model {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(

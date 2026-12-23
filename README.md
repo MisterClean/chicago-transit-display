@@ -156,7 +156,7 @@ The server checks **CTA and Metra timetables** daily. When a GTFS archive change
 
 With **CTA realtime** enabled, CTA pins activate Trip Updates. Showing the map also requests Vehicle Positions. Each collector pauses after five idle minutes. Both share a rolling 24-hour budget that survives restarts. The default 2,880 attempts allow a 30-second interval for predictions alone or 60 seconds per feed with both active.
 
-The optional [CTA position experiment](docs/cta-motion.md) moves dashed vehicle markers between reports. Select a marker for its estimated distance and the age of the actual CTA observation. The experiment leaves departure times and the polling budget unchanged.
+[CTA position estimates](docs/cta-motion.md) move dashed vehicle markers between reports on live maps. Select a marker for its estimated distance and the age of the actual CTA observation. Departure times and the polling budget stay unchanged.
 
 ## Development
 

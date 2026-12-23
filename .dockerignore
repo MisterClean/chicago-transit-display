@@ -11,6 +11,9 @@ public/data/transit-routes.geojson
 scripts/*
 !scripts/build-sw.mjs
 !scripts/start-server.sh
+!scripts/cta-motion
+scripts/cta-motion/*
+!scripts/cta-motion/shapes.py
 !server
 server/*
 !server/Cargo.toml
@@ -20,6 +23,7 @@ server/*
 !server/data
 server/data/*
 !server/data/catalog.json
+!server/data/cta-speeds.csv.gz
 **/.env*
 **/node_modules
 **/target

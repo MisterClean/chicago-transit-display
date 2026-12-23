@@ -1,6 +1,14 @@
 # CTA map estimates between reports
 
-**Worth a map pilot, especially for buses.** In this replay, predicting along the route cut average distance error by 61% for buses and 55% for trains. A train held at a signal can still appear to move. Keep this optional and keep CTA's own departure times. The feature defaults off.
+**Live maps can estimate movement between reports.** In this replay, predicting along the route cut average distance error by 61% for buses and 55% for trains. A train held at a signal can still appear to move. The app marks estimates and keeps CTA's own departure times.
+
+## Production
+
+The Docker build runs [shapes.py](../scripts/cta-motion/shapes.py) against the same CTA schedule used for route tiles. It unpacks [the aggregate speed table](../server/data/cta-speeds.csv.gz) and runs the Rust model loader against both files. The build checks for active bus and rail trips with local speed profiles and for rail platform anchors. Only the two runtime files go into `/app/cta-motion`, outside the web root and persistent volume.
+
+Set `CTA_MOTION_DIR=/app/cta-motion` on the Railway display service to enable predictions for live maps. Remove the variable and restart to return to reported locations. A successful health check alone does not confirm forecasts. Check the live map for dashed markers and an `estimate` on fresh vehicles in a positions frame.
+
+The speed table aggregates CTA Vehicle Positions from [gtfsrt.io](https://gtfsrt.io/) for December 8–17, 2026 UTC. It includes groups with at least 12 samples and omits individual observations, timestamps and vehicle identifiers. To refresh it, rerun training and validation below, then run `gzip -n -9 -c .cache/motion/speeds.csv > server/data/cta-speeds.csv.gz`. Document any change to the training window. Keep raw archives and replay files local.
 
 ## Try it locally
 
@@ -79,7 +87,7 @@ Measurements are local release builds on macOS. Production capacity will depend 
 | Client | +369 bytes gzipped across Vite assets. A synthetic Chromium map with 12 vehicles added about 0.11 ms per one-second tick, or 0.26 ms at 96 vehicles. Includes layout, excludes paint, parsing and network. |
 | Offline preparation | About 65 seconds with cached input files. Peak RSS about 2.3 GB. Keep this off the serving process. |
 
-The main operating cost is keeping the GTFS shapes and speed profiles current. There is no automated refresh or new production job. The daily SQLite timetable importer is independent.
+Rebuild the image when CTA changes its trip calendars. The daily SQLite timetable importer is independent. Speed profiles stay fixed until the next reviewed training run.
 
 ## Reproduce the experiment
 
@@ -94,7 +102,7 @@ CTA_MOTION_DIR="$PWD/.cache/motion" cargo test --locked --release \
 duckdb -list -cmd "SET VARIABLE scores='.cache/motion/scores.csv'" < scripts/cta-motion/report.sql
 ```
 
-Only `shapes.json` and `speeds.csv` under `.cache/motion` are used at runtime. Keep downloads, replays and generated data out of Git and the public web root. The evaluated `cta.zip` had SHA-256 `0e233511248e8624c354abacd42c11d27bee3533dfd50d78f9b977401ef6bd70` and covered December 11, 2026 through February 28, 2027. CTA replaces that URL. For a historical rerun place that edition in `.cache/motion/cta.zip` first. The scorer rejects a replay with no forecasts. Check coverage for partial mismatches too. For live use rebuild just the shapes from a current CTA ZIP and restart the server.
+Only `shapes.json` and `speeds.csv` under `.cache/motion` are used at runtime. Keep the cache out of Git and the public web root. The evaluated `cta.zip` had SHA-256 `0e233511248e8624c354abacd42c11d27bee3533dfd50d78f9b977401ef6bd70` and covered December 11, 2026 through February 28, 2027. CTA replaces that URL. For a historical rerun place that edition in `.cache/motion/cta.zip` first. The scorer rejects a replay with no forecasts. Check coverage for partial mismatches too. For live use rebuild just the shapes from a current CTA ZIP and restart the server.
 
 ```sh
 python3 scripts/cta-motion/shapes.py path/to/current-cta.zip .cache/motion/shapes.json
