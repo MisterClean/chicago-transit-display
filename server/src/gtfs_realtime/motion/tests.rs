@@ -105,7 +105,10 @@ fn clock_and_service_day_influence_pace_and_cta_holidays_use_sunday() {
     for (key, mps) in [(0, 5.), (4, 4.), (54, 3.), (74, 6.)] {
         profiles.insert(((0, 0, key), 0), Profile { samples: 500, mps });
     }
-    let speed = |day, hour| pace(&profiles, (100, 100, 2), day, hour, BUS_HORIZON).unwrap();
+    let speeds = Speeds::new(profiles).unwrap();
+    let speed = |day, hour: usize| {
+        speeds.pace((100, 100, 2), service_weekday(day), hour / 3, false)(BUS_HORIZON)
+    };
     assert!(speed(date(2026, 12, 18), 9) < speed(date(2026, 12, 18), 12));
     assert!(speed(date(2026, 12, 25), 9) > speed(date(2026, 12, 18), 9));
     for day in [
@@ -121,17 +124,32 @@ fn clock_and_service_day_influence_pace_and_cta_holidays_use_sunday() {
 }
 
 #[test]
-fn complex_geometry_produces_a_bounded_monotone_path() {
-    let shape = Shape {
-        route: "77".into(),
-        points: (0..50)
-            .map(|i| [41.94, -87.66 + f64::from(i) * 0.0001])
-            .collect(),
-        platforms: HashMap::new(),
-        trips: vec![],
+fn period_follows_chicago_wall_time_across_both_dst_changes() {
+    for date in [date(2026, 3, 7), date(2026, 10, 31)] {
+        let day = ServiceDay::new(date, vec![]).unwrap();
+        let start = CHICAGO.to_timestamp(date.at(0, 0, 0, 0)).unwrap();
+        for minute in -1..=50 * 60 {
+            let at = Timestamp::from_second(start.as_second() + minute * 60).unwrap();
+            let local = CHICAGO.to_datetime(at);
+            let in_service = local.date() == date || local.date() == date.tomorrow().unwrap();
+            let expected = in_service.then_some(local.hour() as usize / 3);
+            assert_eq!(day.period(at), expected, "{local}");
+        }
+    }
+}
+
+#[test]
+fn duplicate_aliases_do_not_hide_other_trip_variants() {
+    let trip = Trip {
+        service: 0,
+        route: 0,
+        shape: 1,
     };
-    let mut path = vec![];
-    shape.trace(&mut path, 0., 300., 0., 4.);
-    assert_eq!(path.len(), MAX_POINTS);
-    assert!(path.windows(2).all(|p| p[0][0] < p[1][0] && p[1][0] <= 75.));
+    let mut entries = Trips::One(trip);
+    entries.insert(trip);
+    assert_eq!(entries.candidates().len(), 1);
+    for shape in [2, 3, 2] {
+        entries.insert(Trip { shape, ..trip });
+    }
+    assert_eq!(entries.candidates().len(), 3);
 }

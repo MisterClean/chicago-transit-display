@@ -54,6 +54,18 @@ O'Brien and Lehe's [IndyGo paper, Table 2](https://arxiv.org/pdf/2608.31078#page
 3. [Blend speeds](../server/src/gtfs_realtime/motion.rs) with weights proportional to sample counts. Start with the route, then three-hour Chicago time, then service weekday. Limit each date to 100 votes in the weekday pool. On the six [CTA holidays](https://www.transitchicago.com/schedules/) use Sunday speeds. Observed-date changes to service eligibility come from GTFS. The speed rule covers the holiday itself. For buses scale the local speed by the time adjustment, bounded to 0.6–1.6 times baseline. For trains let local block history override the clock.
 4. Project a fresh report onto the directed shape. Decline opposing bus headings, large offsets, ambiguous crossings and terminal starts. CTA can name a platform several stops ahead, so search the preceding 5 km of track and never go past that platform. Forecast nondecreasing progress for at most 60 seconds on rail or 75 seconds on buses, measured from the vehicle timestamp. Stop at the end of the shape or after 12 waypoints. The browser advances on its one-second clock, holds the endpoint until refresh or expiry, and replaces the estimate on receipt of a new snapshot. A correction can move the icon backward.
 
+## Rust forecast performance
+
+The [Rust predictor](../server/src/gtfs_realtime/motion.rs) builds its trip, service calendar and speed tables at startup. Each [route shape](../server/src/gtfs_realtime/motion/geometry.rs) has cumulative distances and a 500 m grid. The grid only narrows the search. Padding each segment by 53 m keeps all candidates inside the 52 m ambiguity search, including segments across cell boundaries. Projection still uses the original coordinates and double precision. Tracing starts on the matched segment.
+
+On Apple silicon, the median time for 1,000 forecasts fell from **0.865 ms to 0.385 ms** (2.25×). We compared the predictor in `70b1cca` and the indexed version using the same release benchmark and archived inputs. We alternated execution order across four pairs of processes and timed five full passes per process after a warm-up. This includes allocating and dropping each forecast. It excludes model loading, input parsing, scoring, feed decoding and network delivery.
+
+Several future observations can share the same starting report. Keeping one row per distinct starting report and fetch left 348,382 inputs. Ordered by fetch and observation time, these took 0.781 ms per 1,000 before and 0.327 ms after (2.39×).
+
+The original `score_archive` measurement times each prediction separately while alternating among four models. Its median across three runs fell from 1.241 to 0.618 ms per 1,000 reports (2.01×). Use `benchmark_forecasts` for the single model used by the collector.
+
+Both versions returned 502,571 paths across the full 578,423 inputs. We hashed the presence flag and path length as single bytes, followed by the little-endian `f64` bytes of every time offset, latitude and longitude in input order. The digests matched, and the complete error CSVs were byte-identical. Compare digests on the same replay file because regenerating it can change row order.
+
 ## Cost
 
 Measurements are local release builds on macOS. Production capacity will depend on hardware, traffic and board settings.
@@ -61,8 +73,8 @@ Measurements are local release builds on macOS. Production capacity will depend 
 | Resource | Increment |
 | --- | --- |
 | CTA requests, socket messages, browser timers | Zero. Existing map demand and polling cadence apply. |
-| Server forecast CPU | About 1.26 µs per archived comparison, or about 1.3 ms per 1,000 reports once per shared refresh. Excludes decoding, filtering, compression and network. |
-| Server memory and files | Roughly 7–9 MiB extra idle RSS across three on/off launches with the same schedules. The two runtime files total 5.22 MB. The release executable grew about 182 KB. |
+| Server forecast CPU | About 0.39 ms per 1,000 reports once per shared refresh in the isolated benchmark above. |
+| Server memory and files | Roughly 21 MiB extra idle RSS with forecasting enabled, about 14 MiB more than the original predictor. The two runtime files still total 5.22 MB. |
 | Live Belmont test | 583–637 extra gzip bytes for the paths on three snapshots of 22–24 vehicles, comparing the same positions re-encoded with and without paths. At one update per minute that is roughly 0.9 MB per always-visible screen per day. Other boards vary. |
 | Client | +369 bytes gzipped across Vite assets. A synthetic Chromium map with 12 vehicles added about 0.11 ms per one-second tick, or 0.26 ms at 96 vehicles. Includes layout, excludes paint, parsing and network. |
 | Offline preparation | About 65 seconds with cached input files. Peak RSS about 2.3 GB. Keep this off the serving process. |
@@ -75,6 +87,8 @@ Use Python 3.11+, Node, curl, the DuckDB CLI with Parquet support, and the norma
 
 ```sh
 scripts/cta-motion/prepare.sh
+CTA_MOTION_DIR="$PWD/.cache/motion" cargo test --locked --release \
+  --manifest-path server/Cargo.toml --lib benchmark_forecasts -- --ignored --nocapture
 CTA_MOTION_DIR="$PWD/.cache/motion" cargo test --locked --release \
   --manifest-path server/Cargo.toml --lib score_archive -- --ignored --nocapture
 duckdb -list -cmd "SET VARIABLE scores='.cache/motion/scores.csv'" < scripts/cta-motion/report.sql
