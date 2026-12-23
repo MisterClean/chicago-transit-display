@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { availableVehicles, cardState, departureGroups } from '../src/lib/presentation';
+import { availableVehicles, cardState, departureGroups, positionAt } from '../src/lib/presentation';
 import { createDemoBoard, defaultConfig } from '../src/lib/demo';
 import { placeMapMarkers } from '../src/lib/map-layout';
 const now = Date.parse('2026-09-14T17:00:00Z');
@@ -30,6 +30,21 @@ describe('map and list data presentation', () => {
   it('centers isolated icons on the actual position', () => {
     const point = { id: 'bike', x: 280, y: 160, size: 32 };
     expect(placeMapMarkers([point], 520, 380)).toEqual([{ ...point, left: 264, top: 144 }]);
+  });
+
+  it('follows the timed path from the actual observation and holds at its end without refreshing it', () => {
+    const report = createDemoBoard(defaultConfig, new Date(now)).transit_positions!.vehicles[0];
+    const { lat, lon, freshness } = report;
+    freshness.source_observed_at = new Date(now - 5000).toISOString();
+    report.estimate = [[10, lat + .001, lon], [30, lat + .001, lon - .002]];
+    expect(positionAt(report, now - 6000)).toBe(report);
+    expect(positionAt(report, now - 5000)).toBe(report);
+    expect(positionAt(report, now).lat).toBeCloseTo(lat + .0005, 7);
+    expect(positionAt(report, now + 15_000).lon).toBeCloseTo(lon - .001, 7);
+    expect(positionAt(report, now + 80_000)).toMatchObject({ lat: lat + .001, lon: lon - .002, estimated: true, freshness });
+    expect(report).toMatchObject({ lat, lon, freshness });
+    delete freshness.source_observed_at;
+    expect(positionAt(report, now)).toBe(report);
   });
 
   it('fits coincident icons next to each other around the board entrance', () => {

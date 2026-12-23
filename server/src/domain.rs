@@ -198,6 +198,9 @@ pub struct TransitPosition {
     pub lon: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bearing: Option<f32>,
+    /// Seconds from the observation, latitude, longitude. The reported point stays at t=0.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub estimate: Vec<[f64; 3]>,
     pub freshness: Freshness,
 }
 

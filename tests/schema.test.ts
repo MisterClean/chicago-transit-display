@@ -26,6 +26,19 @@ describe('runtime API validation', () => {
     expect(parsed.cards[0].availability?.electric).toBeNull();
   });
 
+  it('ignores malformed forecasts while keeping the reported vehicle and board', () => {
+    const vehicle = { id: 'bus', route: '77', provider_id: 'cta_bus', lat: 41.94, lon: -87.65, freshness: fresh() };
+    const parse = (estimate: unknown) => boardSchema.parse({
+      ...board(), transit_positions: { freshness: fresh(), vehicles: [{ ...vehicle, estimate }] },
+    }).transit_positions!.vehicles[0];
+    const point = [25, 41.94, -87.651];
+    expect(parse([point, [75, 41.94, -87.653]]).estimate).toHaveLength(2);
+    for (const path of [null, [], [point, point], [[10, 0, 0]], [[0, 41.94, -87.65]], [[76, 41.94, -87.66]],
+      [point, [10, 41.94, -87.65]], Array.from({ length: 13 }, (_, i) => [i + 1, 41.94, -87.65])]) {
+      expect(parse(path)).toEqual(vehicle);
+    }
+  });
+
   it('rejects malformed responses before they can reach the board', () => {
     const valid = board();
     const invalid = [
