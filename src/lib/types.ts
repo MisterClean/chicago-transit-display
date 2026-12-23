@@ -1,3 +1,5 @@
+import type { Design } from './designs';
+
 export type ScheduleInfo = { version: string; imported_at: string; coverage_start: string; coverage_end: string; valid_until: string };
 export type PlaceKind = 'bus_stop' | 'rail_station' | 'metra_station' | 'shared_station';
 export type Origin = { lat: number; lon: number };
@@ -21,5 +23,5 @@ export type GeocodeResponse = { candidates: (Origin & { label: string })[]; mess
 export const displayViews = ['board', 'panels', 'timeline'] as const;
 export type DisplayView = typeof displayViews[number];
 export type DistanceUnit = 'imperial' | 'metric';
-export type BoardConfig = { version: 1; no_pin?: boolean; label: string; origin: Origin; selections: Selection[]; vehicle_rules: VehicleRule[]; preferences: { distance_unit?: DistanceUnit; view?: DisplayView; theme: 'dark' | 'light'; time_format: '12h' | '24h'; show_map: boolean; show_alerts: boolean; text_scale: number; orientation: 'auto' | 'landscape' | 'portrait' } };
+export type BoardConfig = { version: 1; no_pin?: boolean; label: string; origin: Origin; selections: Selection[]; vehicle_rules: VehicleRule[]; preferences: { distance_unit?: DistanceUnit; view?: DisplayView; design?: Design; theme: 'dark' | 'light'; time_format: '12h' | '24h'; show_map: boolean; show_alerts: boolean; text_scale: number; orientation: 'auto' | 'landscape' | 'portrait' } };
 export type DataMode = 'demo' | 'live';

@@ -50,9 +50,28 @@ With a pin set, select **Map** alongside any view. Choose **Load map** to allow 
 
 On hosts with **Divvy** enabled, use **Connections → Divvy** to pin a dock or search for nearby e-bikes and scooters. The first dock and up to two searches stay visible while transit pages rotate. A dash means the count is unknown. Zero means none were available. **Last known** marks an older report.
 
+### Choose a theme
+
+Pick a theme under **Customize → Display**. Each has a **Light** and **Dark** appearance.
+
+**Concourse** answers one question from across the room: do I go now, and which one?
+
+[![Concourse theme. Six signs in a grid, each with a line, a destination and a very large number of minutes. Signs to leave for now are solid yellow. A row below shows a Divvy station, the nearest e-bike and the nearest scooter.](docs/concourse.png)](docs/concourse.png)
+
+- Each direction is one sign, and the largest number is the next departure you can reach on foot.
+- A sign turns **yellow** when it’s time to leave. Stale readings never turn yellow.
+- Walking time is an estimate from your pin along Chicago’s street grid at 80 meters a minute. It leaves out stairs, signals and platforms. Without a pin, yellow means the train or bus is arriving.
+- Stops more than 25 minutes away show departures without walking advice.
+- **Divvy** gets a fixed row along the bottom. A station shows how many bikes are ready, then electric, pedal and free docks. E-bikes and scooters show the walk to the nearest one, then the next two. These signs never turn yellow, because bikes don’t depart.
+- Concourse has its own layout, so the Board, Panels and Timeline buttons are hidden.
+
+**Station** is the default: line badges and a station clock on a quiet grid, as Board, Panels or Timeline (pictured above).
+
+To add another theme, list it in [`designs.ts`](src/lib/designs.ts), then give it a stylesheet and, if it needs its own layout, a component like [`Concourse.tsx`](src/components/Concourse.tsx).
+
 ### Put it on the wall
 
-Choose a theme, text size, and orientation under **Customize → Display**. Close settings and select the fullscreen icon for **Display mode**. Pages rotate every 25 seconds unless reduced motion is on. Tap to bring back the controls, select **Pause rotation** to hold a page, or press **Esc** to exit. Check the device’s sleep settings for unattended use.
+Choose an appearance, text size, and orientation under **Customize → Display**. Close settings and select the fullscreen icon for **Display mode**. Pages rotate every 25 seconds unless reduced motion is on. Tap to bring back the controls, select **Pause rotation** to hold a page, or press **Esc** to exit. Check the device’s sleep settings for unattended use.
 
 ### Share a board
 
@@ -66,7 +85,7 @@ You can edit the part after `#` directly. For example, this link shows the Brown
 
 - Use `train`, `bus`, `metra` or `divvy` with the station or stop ID. Reorder or remove entries to change the board. Use `stops=none` for an empty board.
 - The route and arrival limit are optional. `train=41320` shows all lines, `train=41320:Brown:3` shows three Brown Line arrivals per direction and `train=41320::3` shows three per direction for all lines. The default limit is two.
-- Append `&view=timeline` or `&view=panels` to switch views. Other options include `theme=dark`, `clock=24h`, `units=metric`, `alerts=off`, `scale=1.2`, `orientation=portrait` and `mode=demo`. The app leaves default values out of the URL.
+- Append `&view=timeline` or `&view=panels` to switch views. Other options include `design=concourse`, `theme=dark`, `clock=24h`, `units=metric`, `alerts=off`, `scale=1.2`, `orientation=portrait` and `mode=demo`. The app leaves default values out of the URL.
 
 The browser saves your full board in local storage. Reload your current link or open the site without a link to keep your label, typed destinations, pin, map settings and nearby ride searches. These details stay out of the address bar. Anyone with the link can read the stops and routes, which may reveal your area.
 

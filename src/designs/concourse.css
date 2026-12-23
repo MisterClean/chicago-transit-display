@@ -1,0 +1,130 @@
+/* Concourse
+   Built from the question a passer-by has: do I go now, and which one?
+
+   - One sign per direction on a modular grid. A row spends its width on names;
+     a square gives the figure the space, so it reads from across the street.
+   - Yellow is an instruction, as on airport signs. A sign fills with yellow
+     only while it is time to leave, so the wall can be read by color alone.
+   - Line color identifies and never decorates: one bar across the top.
+   - One typeface, flush left, on two alignments. Position carries the rest. */
+
+:root[data-design='concourse'] {
+  font-family: 'Inter', 'DM Sans', system-ui, sans-serif;
+  --title-font: 'Inter', 'DM Sans', system-ui, sans-serif;
+  --go: #ffc917;
+  --bg: #000000; --surface: #1b1b1b; --surface-high: #303030; --surface-low: #131313;
+  --text: #ffffff; --muted: #a8a8a8; --muted-bright: #d0d0d0; --border: #3d3d3d; --rule: #333333;
+  --accent: #ffc917; --accent-ink: #000000; --highlight: #ffc917; --quiet: #8c8c8c;
+}
+:root[data-design='concourse'][data-theme='light'] {
+  --bg: #e9e9e7; --surface: #ffffff; --surface-high: #dcdcd9; --surface-low: #f4f4f2;
+  --text: #0d0d0d; --muted: #595959; --muted-bright: #3b3b3b; --border: #bdbdb9; --rule: #cfcfcb;
+  --accent: #0d0d0d; --accent-ink: #ffffff; --highlight: #7a4b00; --quiet: #757575;
+  --green: #17593f; --danger: #b3261e;
+}
+
+[data-design='concourse'] {
+  /* A caption, so the signs keep the screen. */
+  & .intro-copy img, & .station-clock { display: none; }
+  & .board-intro { font-size: clamp(20px, min(2.3vw, 4.2vh), 110px); padding: .62em 0 .56em; }
+  & .intro-copy h1, & .board-clock time { font-weight: 700; letter-spacing: -.035em; line-height: 1.2; }
+  & .calendar { display: block; border: 0; padding: 0; font-size: 1em; font-weight: 400; letter-spacing: -.03em; }
+  & .calendar span:first-child { display: none; }
+  & .board-clock { gap: .8em; }
+  & .board-clock small { font-size: 1em; font-weight: 700; letter-spacing: inherit; }
+  & .view-picker { display: none; }
+  & .control-bar { grid-template-columns: 1fr 1fr; border: 0; padding-block: .4em; }
+  & :is(.neighborhood-map, .divvy-group) { border-radius: 0; border-color: transparent; }
+
+  & .sign-grid {
+    flex: 1; min-height: 0; display: grid; gap: clamp(5px, .55cqw, 16px);
+    grid-template: repeat(var(--tile-rows), minmax(0, 1fr)) / repeat(var(--tile-columns), minmax(0, 1fr));
+  }
+}
+
+.sign {
+  container-type: size; position: relative; min-width: 0; overflow: hidden;
+  background: var(--surface); color: var(--text); border-top: clamp(5px, .6vw, 20px) solid var(--line);
+}
+.sign > * { --u: min(4.6cqw, 6.6cqh); margin-inline: calc(var(--u) * 1.1); }
+.sign p { font-size: var(--u); }
+.sign-line { display: flex; justify-content: space-between; align-items: center; font-size: var(--u); margin-left: 0; }
+.sign .line-badge { width: auto; padding: .32em .7em .38em calc(var(--u) * 1.1); border-radius: 0; font-size: 1.08em; font-weight: 700; letter-spacing: -.02em; }
+.sign .long-route { font-size: 1em; }
+.sign-basis { display: flex; align-items: center; gap: .3em; font-size: .82em; color: var(--muted); }
+.sign-basis svg { width: 1em; height: 1em; }
+.sign h3 {
+  margin-top: calc(var(--u) * .62); font-size: clamp(var(--u) * 1.3, 86cqw / var(--chars) * 1.75, var(--u) * 2.3);
+  font-weight: 700; letter-spacing: -.032em; line-height: 1.08;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.sign-place { display: flex; flex-wrap: wrap; gap: 0 1em; color: var(--muted); line-height: 1.3; margin-top: .15em; letter-spacing: -.012em; }
+
+/* The figure stands on the baseline of every sign in its row. */
+.sign-time { position: absolute; inset: auto 0 calc(var(--u) * 1.1); display: grid; grid-template-columns: 1fr minmax(0, 38cqw); align-items: end; }
+.sign-figure { display: flex; align-items: baseline; gap: .52em; }
+.sign-figure strong { font-size: 7.6em; font-weight: 700; letter-spacing: -.055em; line-height: .73; margin-left: -.045em; font-feature-settings: 'tnum' 0; }
+.sign-figure span { font-size: 1.25em; font-weight: 600; letter-spacing: -.02em; }
+.sign-figure.is-clock strong { font-size: 3.9em; }
+.sign-word { align-self: end; font-weight: 700; color: var(--danger); }
+.sign .sign-word { font-size: calc(var(--u) * 2.6); letter-spacing: -.04em; line-height: 1; }
+.sign-notes { display: grid; font-size: calc(var(--u) * 1.08); line-height: 1.32; letter-spacing: -.015em; color: var(--muted-bright); }
+.sign-advice { font-weight: 700; color: var(--text); }
+.sign-exception { color: var(--danger); font-weight: 600; }
+.sign-alert { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--highlight); font-size: .88em; line-height: 1.25; margin-top: .15em; }
+.sign-alert svg { width: 1em; height: 1em; margin-right: .3em; vertical-align: -.12em; }
+
+.sign.is-go { background: var(--go); color: #000; }
+.sign.is-go :is(.sign-place, .sign-notes, .sign-advice, .sign-basis, .sign-exception, .sign-alert) { color: #000; }
+.sign.is-quiet .sign-figure { color: var(--quiet); }
+.sign.is-dark { background: none; box-shadow: inset 0 0 0 1px var(--border); }
+.sign.is-dark .service-message { position: absolute; inset: auto 0 calc(var(--u) * 1.1); text-align: start; font-size: calc(var(--u) * 1.15); color: var(--muted-bright); }
+.sign.is-dark .service-message small { font-size: .8em; }
+@media (max-width: 660px) { [data-design='concourse'] .calendar { display: none; } }
+
+/* Bikes and scooters. The wall above says when; this row says whether one is
+   there. It stays put while the transit pages turn. */
+.sign-band { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: clamp(5px, .55vw, 16px); height: clamp(112px, 17vh, 420px); margin-top: clamp(5px, .55vw, 16px); }
+.sign > .ride {
+  --u: min(4.6cqw, 6.6cqh); margin: 0; height: 100%; display: grid; font-size: var(--u);
+  grid-template: 'line line' auto 'name name' auto 'figure notes' 1fr / 1fr 38cqw;
+  padding-bottom: calc(var(--u) * 1.1);
+}
+.ride-line { grid-area: line; font-size: var(--u); }
+.ride-name { grid-area: name; margin-inline: 1.1em; min-width: 0; }
+.ride .sign-figure, .ride .sign-word { grid-area: figure; align-self: end; margin-left: calc(var(--u) * 1.1); }
+.ride .sign-notes { grid-area: notes; align-self: end; }
+.sign.is-quiet .sign-word { color: var(--muted-bright); }
+.sign-figure > span { white-space: nowrap; }
+.ride .sign-notes i { font-style: normal; white-space: pre; }
+.ride .sign-notes span > span { display: inline-block; white-space: nowrap; }
+@container (max-aspect-ratio: 2.2) {
+  .ride .sign-notes span > span { display: block; }
+  .ride .sign-notes i { display: none; }
+}
+
+@container (min-aspect-ratio: 2.2) {
+  .sign > .ride {
+    --u: min(3.9cqw, 11cqh); column-gap: calc(var(--u) * .8);
+    grid-template: 'line name' auto 'figure name' 1fr 'figure notes' auto / 45cqw minmax(0, 1fr);
+    padding-bottom: calc(var(--u) * .9);
+  }
+  .ride-name { margin: calc(var(--u) * .55) calc(var(--u) * .8) 0 0; }
+  .ride h3 { margin: 0; font-size: clamp(var(--u) * 1.05, 48cqw / var(--chars) * 1.75, var(--u) * 1.5); }
+  .ride .sign-figure strong { font-size: 6em; }
+  .ride .sign-word { font-size: calc(var(--u) * 1.7); }
+}
+/* A phone stacks them as strips: which, where, how many. */
+@container (min-aspect-ratio: 5) {
+  .sign > .ride { --u: min(3.5cqw, 24cqh); grid-template: 'line name figure' 1fr / auto minmax(0, 1fr) auto; align-items: center; column-gap: calc(var(--u) * .9); padding: 0 calc(var(--u) * .9) 0 0; }
+  .ride-line, .ride .line-badge { height: 100%; }
+  .ride .line-badge { padding-block: 0; padding-inline: 1em; }
+  .ride .line-badge > span, .ride .sign-notes { display: none; }
+  .ride .line-badge svg { display: block; width: 1.7em; height: 1.7em; }
+  .ride-name { margin: 0; }
+  .ride h3 { font-size: calc(var(--u) * 1.1); line-height: 1.05; }
+  .ride .sign-figure, .ride .sign-word { align-self: center; margin: 0; }
+  .ride .sign-figure strong { font-size: 2.7em; }
+  .ride .sign-word { font-size: calc(var(--u) * 1.2); }
+}
+@media (max-width: 660px) { .sign-band { grid-auto-flow: row; grid-auto-rows: 52px; height: auto; } }

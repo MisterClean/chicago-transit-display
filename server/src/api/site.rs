@@ -15,8 +15,10 @@ const PUBLIC_FILES: &[&str] = &[
     "sw.js",
     "fonts/dm-sans-latin-variable.woff2",
     "fonts/manrope-latin-variable.woff2",
+    "fonts/inter-latin-variable.woff2",
     "fonts/DM-Sans-OFL.txt",
     "fonts/Manrope-OFL.txt",
+    "fonts/Inter-OFL.txt",
 ];
 
 pub(super) fn mount(mut router: Router<AppState>, root: &Path) -> Router<AppState> {

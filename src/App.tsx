@@ -5,15 +5,18 @@ import DepartureBoard from './components/DepartureBoard';
 import { chicagoDataDisclaimer, metraDisclaimer, stationDataDate } from './lib/data-notices';
 import { nearbyRides } from './lib/divvy';
 import Divvy from './components/Divvy';
+import RideSign from './components/RideSign';
 import MobilityMap from './components/MobilityMap';
 import ImportReview from './components/ImportReview';
 import Onboarding from './components/Onboarding';
 import SetupPanel from './components/SetupPanel';
+import { applyDesign, defaultDesign, designs } from './lib/designs';
 import { useBoard } from './lib/useBoard';
 import StationHeader from './components/StationHeader';
 import DisplayControls from './components/DisplayControls';
 import './styles.css';
 import './components/Frame.css';
+import './designs/concourse.css';
 
 function useViewport() {
   const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
@@ -27,12 +30,11 @@ function useViewport() {
 
 export default function App() {
   const data = useBoard();
-  const { needsLocation, config: { preferences: { theme } } } = data;
+  const { needsLocation, config: { preferences } } = data;
   useLayoutEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#f4f6f7' : '#101215');
+    applyDesign(preferences);
     document.title = needsLocation ? 'Set up your Chicago transit display' : 'Chicago transit display';
-  }, [needsLocation, theme]);
+  }, [needsLocation, preferences.design, preferences.theme]);
 
   if (data.pending) return <main className="import-page">
     <ImportReview key={window.location.hash} currentLabel={needsLocation ? undefined : data.config.label} {...data.pending} finish={data.reviewLink} />
@@ -66,7 +68,8 @@ function Display({ data }: { data: ReturnType<typeof useBoard> }) {
   const transit = cards.some(card => card.provider_id !== 'divvy');
   const dock = cards.find(card => card.kind === 'shared_station');
   const nearby = transit ? [...(dock ? [dock] : []), ...cards.filter(card => card.kind === 'vehicles').slice(0, 2)] : [];
-  const shelf = nearby.length > 0 && <section className="divvy-shelf" aria-label="Nearby Divvy bikes and scooters">
+  const signs = !designs[config.preferences.design ?? defaultDesign].views;
+  const shelf = nearby.length > 0 && !signs && <section className="divvy-shelf" aria-label="Nearby Divvy bikes and scooters">
     <div className="divvy-group">{nearby.map(card => <Divvy key={card.id} {...{ card, rides, config, now, online }} />)}</div>
   </section>;
   useEffect(() => {
@@ -133,6 +136,9 @@ function Display({ data }: { data: ReturnType<typeof useBoard> }) {
         </aside>}
       </div>
       {!config.preferences.show_map && shelf}
+      {signs && nearby.length > 0 && <section className="sign-band" aria-label="Nearby Divvy bikes and scooters">
+        {nearby.map(card => <RideSign key={card.id} {...{ card, rides, config, now, online }} />)}
+      </section>}
     </main>
 
     <footer inert={setupOpen || infoOpen}>

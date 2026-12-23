@@ -5,6 +5,9 @@ import type { BoardCard, BoardConfig, DataMode } from '../lib/types';
 import './DepartureBoard.css';
 import type { Ride } from '../lib/divvy';
 import Divvy from './Divvy';
+import Concourse from './Concourse';
+import { defaultDesign, designs } from '../lib/designs';
+import { tileGrid, tilePages } from '../lib/tiles';
 import StopDisplay from './StopDisplay';
 import { TimelineAxis, timelineScale } from './Timeline';
 
@@ -15,7 +18,9 @@ type Props = {
 
 export default function DepartureBoard(props: Props) {
   const { cards, config, now, online, kiosk, paused, loading, error, onConfigure } = props;
-  const { view = 'board', text_scale: scale } = config.preferences;
+  const { view: chosen = 'board', text_scale: scale, design = defaultDesign } = config.preferences;
+  const signs = !designs[design].views;
+  const view = signs ? 'board' : chosen;
   const section = useRef<HTMLElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0, scroll: false });
   const [page, setPage] = useState(0);
@@ -34,7 +39,7 @@ export default function DepartureBoard(props: Props) {
     return () => observer.disconnect();
   }, []);
   const stops = cards.map(card => makeStop(card, config, now, online));
-  const { pages, columns } = paginate(stops, { ...size, scale, view });
+  const { pages, columns } = signs ? { pages: tilePages(stops, { ...size, scale }), columns: 1 } : paginate(stops, { ...size, scale, view });
   const current = Math.min(page, pages.length - 1);
   const visible = pages[current];
   const axis = view === 'timeline' ? timelineScale(visible.flatMap(stop => stop.groups.flatMap(group => group.events)), now) : undefined;
@@ -47,15 +52,18 @@ export default function DepartureBoard(props: Props) {
     return () => window.clearInterval(timer);
   }, [pages.length, paused, rotating]);
   const panels = panelLayout(visible, columns);
+  const grid = tileGrid(visible.reduce((sum, stop) => sum + Math.max(1, stop.groups.length), 0),
+    size.width, size.scroll ? Infinity : size.height);
   const layout = {
     '--columns': columns, '--rows': Math.max(1, rows),
     '--panel-units': panels.total,
     '--panel-template': size.scroll ? 'auto' : panels.template,
     '--panel-rows': panels.fullWidth.size + (visible.length - panels.fullWidth.size) / columns,
+    '--tile-columns': grid.columns, '--tile-rows': grid.rows,
     '--page-nav': pages.length > 1 ? '46px' : '0px',
   } as CSSProperties;
   const unavailable = !online || error;
-  return <section ref={section} aria-label="Pinned stops and mobility options" className={`board-section view-${view}${columns === 2 ? ' paired' : ''}${axis?.later ? ' has-later' : ''}`}
+  return <section ref={section} aria-label="Pinned stops and mobility options" className={`board-section ${signs ? 'signs' : `view-${view}`}${columns === 2 ? ' paired' : ''}${axis?.later ? ' has-later' : ''}`}
     style={layout}>
     <h2 className="sr-only">Departures</h2>
     {!cards.length ? <div className="board-loading">
@@ -64,14 +72,14 @@ export default function DepartureBoard(props: Props) {
           <button className="primary-button" onClick={onConfigure}>Customize your board <ArrowRight size={17} /></button></>}
     </div> : <>
       {axis && <TimelineAxis {...axis} />}
-      {view === 'board' && <div className="board-columns" aria-hidden="true">
+      {!signs && view === 'board' && <div className="board-columns" aria-hidden="true">
         <span>Line</span><span>Destination</span><span className="stop-label">Stop</span><span>Next</span><span>Then</span>
       </div>}
-      <div className="departures">
+      {signs ? <div className="sign-grid"><Concourse stops={visible} {...{ config, now, online, onConfigure }} rides={props.rides} /></div> : <div className="departures">
         {visible.map((stop, index) => stop.card.provider_id === 'divvy'
           ? <div className="divvy-group board-divvy" key={stop.card.id}><Divvy {...props} card={stop.card} /></div>
           : <StopDisplay {...props} key={`${stop.card.id}-${index}`} stop={stop} axis={axis} fullWidth={panels.fullWidth.has(stop)} />)}
-      </div>
+      </div>}
       {pages.length > 1 && <nav className="board-pagination" aria-label="Board pages">
         <button aria-label="Previous board page" onClick={() => setPage((current + pages.length - 1) % pages.length)}><ChevronLeft /></button>
         {pages.map((_, index) => <button key={index} className="page-dot" aria-label={`Board page ${index + 1}`} aria-current={current === index ? 'page' : undefined} onClick={() => setPage(index)} />)}
