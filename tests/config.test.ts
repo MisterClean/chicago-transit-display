@@ -78,16 +78,16 @@ describe('portable board configuration', () => {
     expect(new URL(displayLink(board, mode)).hash).toBe(hash);
   });
 
-  it('shares the Rollsign theme with either appearance and keeps Station links unchanged', () => {
+  it('shares the Concourse theme with either appearance and keeps Station links unchanged', () => {
     const station = '#train=41320:Brown&theme=dark';
     expect(linkFromHash(station)!.board.preferences.design).toBeUndefined();
-    for (const hash of ['#train=41320:Brown&design=rollsign', '#train=41320:Brown&design=rollsign&theme=dark']) {
+    for (const hash of ['#train=41320:Brown&design=concourse', '#train=41320:Brown&design=concourse&theme=dark']) {
       const { board, mode } = linkFromHash(hash)!;
-      expect(board.preferences.design).toBe('rollsign');
+      expect(board.preferences.design).toBe('concourse');
       expect(new URL(displayLink(board, mode)).hash).toBe(hash);
-      expect(importConfig(serializeConfig(board)).preferences.design).toBe('rollsign');
+      expect(importConfig(serializeConfig(board)).preferences.design).toBe('concourse');
       const back = { ...board, preferences: { ...board.preferences, design: 'station' as const } };
-      expect(new URL(displayLink(back, mode)).hash).toBe(hash.replace('&design=rollsign', ''));
+      expect(new URL(displayLink(back, mode)).hash).toBe(hash.replace('&design=concourse', ''));
     }
   });
 

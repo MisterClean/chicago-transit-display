@@ -6,7 +6,7 @@ test.beforeEach(async ({ page }) => {
   await savedBoard(page);
 });
 
-for (const design of ['Station', 'Rollsign', 'Concourse']) for (const theme of ['dark', 'light'] as const) {
+for (const design of ['Station', 'Concourse']) for (const theme of ['dark', 'light'] as const) {
   test(`board and settings meet automated accessibility checks in ${design} ${theme} mode`, async ({ page }) => {
     await page.route('https://api.protomaps.com/**', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': theme === 'dark' ? '#13242b' : '#eef0ee' } }] }) }));
     await page.goto('/');

@@ -11,7 +11,7 @@ export function ArrivalTime({ event, now, timeFormat, mixed }: Omit<TimesProps, 
   const value = full.replace(/^Scheduled · /, '');
   const parts = /^(\d+(?::\d+)?)\s*(min|AM|PM)?$/.exec(value);
   return <span aria-label={full} className={`arrival-time${event.status !== 'normal' ? ' event-exception' : ''}${value.includes(':') ? ' absolute' : ''}`}>
-    {parts ? <><strong key={parts[1]}>{parts[1]}</strong>{parts[2] && <span>{parts[2]}</span>}</> : <strong className="time-word">{value}</strong>}
+    {parts ? <><strong>{parts[1]}</strong>{parts[2] && <span>{parts[2]}</span>}</> : <strong className="time-word">{value}</strong>}
     {mixed && event.time_basis === 'schedule' && <small>Scheduled</small>}
     {freshnessState(event.freshness, now) === 'stale' && <small>Stale</small>}
   </span>;

@@ -62,10 +62,8 @@ export default function DepartureBoard(props: Props) {
     '--tile-columns': grid.columns, '--tile-rows': grid.rows,
     '--page-nav': pages.length > 1 ? '46px' : '0px',
   } as CSSProperties;
-  // Designs can stack a row's text when it is tall for its width.
-  const roomy = !size.scroll && size.height / Math.max(1, rows) > size.width * .16;
   const unavailable = !online || error;
-  return <section ref={section} aria-label="Pinned stops and mobility options" className={`board-section ${signs ? 'signs' : `view-${view}`}${columns === 2 ? ' paired' : ''}${axis?.later ? ' has-later' : ''}${roomy ? ' roomy' : ''}`}
+  return <section ref={section} aria-label="Pinned stops and mobility options" className={`board-section ${signs ? 'signs' : `view-${view}`}${columns === 2 ? ' paired' : ''}${axis?.later ? ' has-later' : ''}`}
     style={layout}>
     <h2 className="sr-only">Departures</h2>
     {!cards.length ? <div className="board-loading">

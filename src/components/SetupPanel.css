@@ -236,12 +236,6 @@
 .preview-station i { height: 13px; border-radius: 2px; background: var(--line); }
 .preview-station b { font-weight: 600; letter-spacing: -.03em; }
 .preview-station em { font-weight: 660; color: var(--time); }
-.preview-rollsign { --paper: #0a0b0c; --type: #f7f5ef; gap: 3px; padding-block: 8px; }
-:root[data-theme='light'] .preview-rollsign { --paper: #e6e9ea; --type: #121416; }
-.preview-rollsign > span { grid-template-columns: 1fr 34px; font-family: 'Big Shoulders', 'DM Sans', sans-serif; font-size: 22px; }
-.preview-rollsign i { display: none; }
-.preview-rollsign b { display: flex; align-items: center; height: 100%; padding-inline: 9px; border-radius: 2px; font-weight: 750; background: var(--line); color: var(--ink); }
-.preview-rollsign em { font-size: 25px; font-weight: 800; }
 .preview-concourse { --paper: #000; grid-template-columns: repeat(3, 1fr); gap: 3px; height: 109px; padding: 8px; font-family: 'Inter', 'DM Sans', sans-serif; }
 :root[data-theme='light'] .preview-concourse { --paper: #e9e9e7; }
 .preview-concourse > span { height: auto; align-content: space-between; padding: 7px 6px 6px; border-top: 4px solid var(--line); background: #1b1b1b; }

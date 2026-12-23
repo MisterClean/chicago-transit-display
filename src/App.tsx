@@ -16,7 +16,6 @@ import StationHeader from './components/StationHeader';
 import DisplayControls from './components/DisplayControls';
 import './styles.css';
 import './components/Frame.css';
-import './designs/rollsign.css';
 import './designs/concourse.css';
 
 function useViewport() {

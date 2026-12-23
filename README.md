@@ -65,12 +65,9 @@ Pick a theme under **Customize → Display**. Each has a **Light** and **Dark** 
 - **Divvy** gets a fixed row along the bottom. A station shows how many bikes are ready, then electric, pedal and free docks. E-bikes and scooters show the walk to the nearest one, then the next two. These signs never turn yellow, because bikes don’t depart.
 - Concourse has its own layout, so the Board, Panels and Timeline buttons are hidden.
 
-| Station | Rollsign |
-| --- | --- |
-| [![Station theme with line badges, thin rules and a station clock.](docs/board.png)](docs/board.png) | [![Rollsign theme. Each departure is a solid band of line color with a large destination, and minutes beside it.](docs/rollsign.png)](docs/rollsign.png) |
-| Line badges and a station clock on a quiet grid. | Each row is the destination sign on the front of your train. CTA buses are charcoal here and blue on the map. |
+**Station** is the default: line badges and a station clock on a quiet grid, as Board, Panels or Timeline (pictured above).
 
-To add another theme, list it in [`designs.ts`](src/lib/designs.ts). Restyle the shared views with a stylesheet like [`rollsign.css`](src/designs/rollsign.css), or give it its own component like [`Concourse.tsx`](src/components/Concourse.tsx).
+To add another theme, list it in [`designs.ts`](src/lib/designs.ts), then give it a stylesheet and, if it needs its own layout, a component like [`Concourse.tsx`](src/components/Concourse.tsx).
 
 ### Put it on the wall
 

@@ -14,8 +14,8 @@ for (const name of bundles) {
 }
 const pages = ['index.html', 'privacy.html', 'data-notices.html'];
 const icons = ['favicon.svg', 'favicon.ico', 'apple-touch-icon.png'];
-const fonts = ['dm-sans-latin-variable.woff2', 'manrope-latin-variable.woff2', 'big-shoulders-latin-variable.woff2', 'inter-latin-variable.woff2',
-  'DM-Sans-OFL.txt', 'Manrope-OFL.txt', 'Big-Shoulders-OFL.txt', 'Inter-OFL.txt'];
+const fonts = ['dm-sans-latin-variable.woff2', 'manrope-latin-variable.woff2', 'inter-latin-variable.woff2',
+  'DM-Sans-OFL.txt', 'Manrope-OFL.txt', 'Inter-OFL.txt'];
 const published = new Set([...pages, ...icons, ...fonts.map(name => `fonts/${name}`), ...bundles]);
 const missing = new Set(published);
 for (const entry of await readdir('dist', { recursive: true, withFileTypes: true })) {
