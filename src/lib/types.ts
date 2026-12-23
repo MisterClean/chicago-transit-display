@@ -14,6 +14,7 @@ export type VehicleRule = { id: string; provider_id: 'divvy'; type: 'electric' |
 export type BoardQuery = { selections: Selection[]; vehicle_rules: VehicleRule[]; origin?: Origin };
 export type TransitPosition = Origin & {
   id: string; provider_id: 'cta_bus' | 'cta_rail'; route: string; bearing?: number; freshness: Freshness;
+  estimate?: [secondsSinceReport: number, lat: number, lon: number][];
 };
 export type PositionSnapshot = { freshness: Freshness; vehicles: TransitPosition[] };
 export type BoardResponse = { transit_positions?: PositionSnapshot; schema_version: 1; server_time: string; next_poll_after_s: number; catalog_version: string; cards: BoardCard[]; providers: Provider[]; attributions: string[] };

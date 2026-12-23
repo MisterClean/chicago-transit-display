@@ -41,9 +41,13 @@ export const eventSchema = z.object({ id: z.string().max(300), route: label, des
 export const vehicleSchema = z.object({ id: z.string().max(300), lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180), type: z.enum(['classic', 'electric', 'scooter']), distance_m: z.number().nonnegative(), location_label: label.optional(), freshness: freshnessSchema });
 const count = z.number().int().nonnegative().nullable();
 export const cardSchema = z.object({ schedule: scheduleSchema.optional(), id, kind: z.enum(['bus_stop', 'rail_station', 'metra_station', 'shared_station', 'vehicles']), title: label, subtitle: label, provider_id: id, state: z.enum(['ready', 'loading', 'empty', 'unavailable', 'stale', 'not_connected', 'removed']), message: z.string().max(2000).optional(), place: placeSchema.optional(), events: z.array(eventSchema).max(100), availability: z.object({ classic: count, electric: count, scooters: count, docks: count, rental_state: z.enum(['available', 'unavailable', 'unknown']) }).optional(), vehicles: z.array(vehicleSchema).max(20), freshness: freshnessSchema.optional(), alerts: z.array(z.string().max(5000)).max(50) });
+// A bad optional path must not suppress the actual report or other board data.
+const estimateSchema = z.array(z.tuple([z.number().positive().max(75), originSchema.shape.lat, originSchema.shape.lon]))
+  .min(1).max(12).refine(path => path.every(([seconds], i) => !i || seconds > path[i - 1][0]));
 const positionSchema = z.object({
   id: z.string().min(1).max(120), provider_id: z.enum(['cta_bus', 'cta_rail']), route: label,
   ...originSchema.shape, bearing: z.number().min(0).lt(360).optional(), freshness: freshnessSchema,
+  estimate: estimateSchema.optional().catch(undefined),
 });
 export const boardSchema = z.object({
   transit_positions: z.object({ freshness: freshnessSchema, vehicles: z.array(positionSchema).max(96) }).optional(),

@@ -13,6 +13,7 @@ use prost::Message;
 use reqwest::Url;
 use std::{collections::HashMap, time::Duration};
 
+mod motion;
 pub(crate) mod positions;
 #[cfg(test)]
 mod tests;

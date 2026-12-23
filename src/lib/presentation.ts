@@ -1,4 +1,4 @@
-import type { BoardCard, Freshness, TransitEvent } from './types';
+import type { BoardCard, Freshness, TransitEvent, TransitPosition } from './types';
 
 export function freshnessState(value: Freshness | undefined, now: number) {
   if (!value) return 'unavailable';
@@ -34,6 +34,26 @@ function eventTime(event: TransitEvent) {
 export function availableVehicles(card: BoardCard, now: number, online: boolean) {
   return cardState(card, now, online) === 'fresh'
     ? card.vehicles.filter(vehicle => freshnessState(vehicle.freshness, now) === 'fresh') : [];
+}
+
+export type MapPosition = TransitPosition & { estimated?: boolean };
+
+// Keep the source observation intact. Past the forecast horizon the marker
+// waits at the last point until the report goes stale or a new one arrives.
+export function positionAt(report: TransitPosition, now: number): MapPosition {
+  const { estimate, freshness } = report;
+  if (!estimate || !freshness.source_observed_at) return report;
+  const elapsed = (now - Date.parse(freshness.source_observed_at)) / 1000;
+  if (elapsed <= 0) return report;
+  let start = 0, lat = report.lat, lon = report.lon;
+  for (const [end, nextLat, nextLon] of estimate) {
+    const fraction = Math.min(1, (elapsed - start) / (end - start));
+    lat += (nextLat - lat) * fraction;
+    lon += (nextLon - lon) * fraction;
+    if (elapsed <= end) break;
+    start = end;
+  }
+  return { ...report, lat, lon, estimated: true };
 }
 
 export function routeColor(route: string, color?: string) {

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { savedBoard } from './saved-board';
 import { createDemoBoard, defaultConfig, demoCatalog } from '../../src/lib/demo';
 
@@ -53,22 +53,57 @@ test('offline displays hide individual vehicle availability and recover the shel
   await expect(page.locator('.vehicle-row').first()).toBeVisible();
 });
 
-test('retained live snapshots expire locally even when the next server poll is far away', async ({ page }) => {
-  const fixedTime = new Date('2026-09-14T17:00:00Z');
+const fixedTime = new Date('2026-09-14T17:00:00Z');
+async function liveMap(page: Page, snapshot = createDemoBoard(defaultConfig, fixedTime)) {
   await page.route('https://api.protomaps.com/**', route => route.fulfill({ json: {
     version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#13242b' } }],
   } }));
   await page.clock.install({ time: fixedTime });
   await page.addInitScript(() => localStorage.setItem('near-next:mode', 'live'));
-  const snapshot = { ...createDemoBoard(defaultConfig, fixedTime), next_poll_after_s: 3600 };
   await page.route('**/api/v1/**', route => {
     const url = new URL(route.request().url());
     const body = url.pathname.endsWith('/capabilities')
       ? { schema_version: 1, catalog_version: demoCatalog.version, providers: [], geocoding: false, limits: { max_cards: 12, max_radius_m: 2000 } }
-      : url.pathname.endsWith('/catalog') ? demoCatalog : snapshot;
+      : url.pathname.endsWith('/catalog') ? demoCatalog : { ...snapshot, next_poll_after_s: 3600 };
     return route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
   });
   await page.goto('/');
+}
+
+test('estimated markers move between reports and respect reduced motion', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const snapshot = createDemoBoard(defaultConfig, fixedTime);
+  const bus = snapshot.transit_positions!.vehicles[0];
+  bus.estimate = [[60, bus.lat, bus.lon - .006]];
+  await liveMap(page, snapshot);
+  const marker = page.getByRole('button', { name: /^Estimated bus 65/ });
+  await expect(marker).toBeVisible();
+  await expect(page.locator('.position-key')).toContainText('Estimated');
+  await expect(page.getByRole('button', { name: /^Live Brown Line train/ })).toBeVisible();
+  const initial = (await marker.boundingBox())!.x;
+  await page.clock.fastForward(20_000);
+  await expect.poll(async () => (await marker.boundingBox())!.x).toBeLessThan(initial - 5);
+  await marker.focus();
+  await page.keyboard.press('Enter');
+  const details = page.getByRole('region', { name: 'Bus 65 details' });
+  await expect(details).toContainText(/Estimated position · Last CTA report 2\ds ago/);
+  await page.keyboard.press('Escape');
+  await expect(marker).toBeFocused();
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  await expect(marker).toBeVisible();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.clock.fastForward(1000);
+  await expect(page.getByRole('button', { name: /^Live bus 65/ })).toBeVisible();
+  await expect(page.locator('.position-key')).not.toContainText('Estimated');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.clock.fastForward(1000);
+  await expect(marker).toBeVisible();
+  await page.clock.fastForward(70_000);
+  await expect(page.locator('.map-transit, .position-key')).toHaveCount(0);
+});
+
+test('retained live snapshots expire locally even when the next server poll is far away', async ({ page }) => {
+  await liveMap(page);
   await expect(page.locator('.vehicle-row')).toHaveCount(6);
   await expect(page.locator('.map-transit')).toHaveCount(2);
   await page.getByRole('button', { name: /^Live Brown Line train/ }).click();

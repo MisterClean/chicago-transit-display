@@ -3,10 +3,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Map as LibreMap, VectorTileSource } from 'maplibre-gl';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { LocateFixed, Map as MapIcon, MapPin, Minus, Plus, X } from 'lucide-react';
-import type { BoardCard, Origin, Place, Selection, DistanceUnit, PositionSnapshot } from '../lib/types';
+import type { BoardCard, Freshness, Origin, Place, Selection, DistanceUnit, PositionSnapshot } from '../lib/types';
 import DockInventory from './DockInventory';
 import type { Ride } from '../lib/divvy';
-import { cardState, departureGroups, freshnessState, routeColor } from '../lib/presentation';
+import { cardState, departureGroups, freshnessState, positionAt, routeColor, type MapPosition } from '../lib/presentation';
 import { distanceMeters, formatDistance, formatEvent } from '../lib/format';
 import { compass, compassHeading } from '../lib/geo';
 import { validOrigin } from '../lib/location';
@@ -30,6 +30,10 @@ const routeKinds = Object.keys(layerNames) as (keyof typeof layerNames)[];
 const routesRefreshMs = 5 * 60_000;
 const localMapOpacity = { bus: .18, rail: .72, metra: .72, pace: .4 };
 const contextOpacity = { bus: .13, rail: .45, metra: .38, pace: .32 };
+
+function reportAge(freshness: Freshness, now: number) {
+  return Math.max(0, Math.round((now - Date.parse(freshness.source_observed_at ?? freshness.fetched_at)) / 1000));
+}
 
 function MapCardInfo({ card, now, online, timeFormat }: { card: BoardCard; now: number; online: boolean; timeFormat: '12h' | '24h' }) {
   if (card.kind === 'shared_station') return <DockInventory card={card} now={now} online={online} />;
@@ -109,15 +113,17 @@ function LoadedMap({ origin, places, rides, positions, unit, cards = [], interac
   }, [places, pinnedLines]);
   const visibleVehicles = rides ? [...rides.values()] : [];
   const fresh = online && positions && freshnessState(positions.freshness, now) === 'fresh';
-  const transit = useMemo(() => {
+  const reports = useMemo(() => {
     if (!fresh) return [];
     const routes = new Set([...pinnedLines.values()].flat());
     return positions.vehicles.filter(vehicle => routes.has(vehicle.route) && freshnessState(vehicle.freshness, now) === 'fresh')
       .sort((a, b) => distanceMeters(origin, a) - distanceMeters(origin, b));
   }, [fresh, positions, pinnedLines, origin, now]);
+  const showEstimates = mode === 'live' && reports.some(vehicle => vehicle.estimate) && !reducedMotion();
+  const transit: MapPosition[] = showEstimates ? reports.map(vehicle => positionAt(vehicle, now)) : reports;
   const transitById = new Map(transit.map(vehicle => ['vehicle:' + vehicle.id, vehicle]));
   const transitKey = JSON.stringify(transit.map(vehicle => [vehicle.id, vehicle.lat, vehicle.lon, vehicle.route]));
-  const age = positions && Math.max(0, Math.round((now - Date.parse(positions.freshness.source_observed_at ?? positions.freshness.fetched_at)) / 1000));
+  const age = positions && reportAge(positions.freshness, now);
   const hasTransit = transit.length > 0;
   const transitFrame = useRef<Origin[]>([]);
   // Pin placement and vehicle polling must not reset a view the user is exploring.
@@ -225,7 +231,7 @@ function LoadedMap({ origin, places, rides, positions, unit, cards = [], interac
     // so that a change in the Divvy shelf doesn't reframe the nearest train.
     if (hasTransit && (!transitFrame.current.length || allStops)) {
       const nearest = (['cta_bus', 'cta_rail'] as const).flatMap(provider =>
-        transit.find(v => v.provider_id === provider && distanceMeters(origin, v) <= 1600) ?? []);
+        reports.find(v => v.provider_id === provider && distanceMeters(origin, v) <= 1600) ?? []);
       const latitudes = nearest.map(v => v.lat);
       const longitudes = nearest.map(v => v.lon);
       transitFrame.current = [
@@ -353,6 +359,7 @@ function LoadedMap({ origin, places, rides, positions, unit, cards = [], interac
     // Observation times change every second. Only coordinates, layers and
     // camera changes affect placement.
   }, [instance, editing, places, origin, width, height, view, vehiclePositionsKey, transitKey, layers]);
+  const hasEstimates = markers.some(marker => transitById.get(marker.id)?.estimated);
   const selectedPlace = places.find(place => place.id === selected);
   const selectedVehicle = selected && markers.some(marker => marker.id === selected) && transitById.get(selected);
   const selectedRide = selected && rides?.get(selected);
@@ -392,8 +399,11 @@ function LoadedMap({ origin, places, rides, positions, unit, cards = [], interac
         }
         if (vehicle) {
           const rail = vehicle.provider_id === 'cta_rail';
-          const description = `${mode === 'demo' ? 'Demo' : 'Live'} ${rail ? vehicle.route + ' Line train' : 'bus ' + vehicle.route} · ${formatDistance(distanceMeters(origin, vehicle), unit)}`;
-          return <button type="button" key={id} className={`map-marker map-transit ${rail ? 'is-train' : 'is-bus'}`}
+          const source = mode === 'demo' ? 'Demo' : vehicle.estimated ? 'Estimated' : 'Live';
+          const name = rail ? vehicle.route + ' Line train' : 'bus ' + vehicle.route;
+          const report = vehicle.estimated ? ` · Last report ${reportAge(vehicle.freshness, now)}s ago` : '';
+          const description = `${source} ${name} · ${formatDistance(distanceMeters(origin, vehicle), unit)}${report}`;
+          return <button type="button" key={id} className={`map-marker map-transit ${rail ? 'is-train' : 'is-bus'}${vehicle.estimated ? ' is-estimated' : ''}`}
             {...actions} style={{ ...style, ...contrastStyle(routeColor(vehicle.route, '#3159af')) }}
             aria-label={description} title={description}>
             <TransitSymbol rail={rail} />
@@ -423,14 +433,18 @@ function LoadedMap({ origin, places, rides, positions, unit, cards = [], interac
         onKeyDown={event => { if (event.key === 'Escape') closeDetail(); }}>
         <header><strong>{selectedName}</strong><button ref={detailClose} aria-label="Close vehicle details" onClick={closeDetail}><X size={18} /></button></header>
         <span>{formatDistance(distanceMeters(origin, selectedPoint), unit)}{direction && ` ${direction.heading}`} from board
-          {selectedVehicle && selectedVehicle.bearing != null && ` · Heading ${compassHeading(selectedVehicle.bearing)}`}
+          {selectedVehicle && !selectedVehicle.estimated && selectedVehicle.bearing != null && ` · Heading ${compassHeading(selectedVehicle.bearing)}`}
         </span>
-        <small>{mode === 'demo' ? 'Demo data' : `Position reported ${Math.max(0, Math.round((now - Date.parse(selectedPoint.freshness.source_observed_at ?? selectedPoint.freshness.fetched_at)) / 1000))}s ago`}</small>
+        <small>{mode === 'demo' ? 'Demo data'
+          : selectedVehicle && selectedVehicle.estimated ? `Estimated position · Last CTA report ${reportAge(selectedPoint.freshness, now)}s ago`
+          : `Position reported ${reportAge(selectedPoint.freshness, now)}s ago`}</small>
       </section>}
       {selectedPlace && <section className="map-selected-detail" aria-label={`${selectedPlace.name} details`} onKeyDown={event => { if (event.key === 'Escape') closeDetail(); }}><header><OperatorLabel provider={selectedPlace.provider_id} /><strong>{selectedPlace.name}{selectedPlace.direction && ` · ${selectedPlace.direction}`} · {formatDistance(distanceMeters(origin, selectedPlace), unit)}</strong><button ref={detailClose} aria-label="Close stop details" onClick={closeDetail}><X size={18} /></button></header>{mergedCards.has(selectedPlace.id) ? <MapCardInfo card={mergedCards.get(selectedPlace.id)!} now={now} online={online} timeFormat={timeFormat} /> : <span>{selectedPlace.routes.join(' · ')}</span>}{mode === 'demo' && <small>Demo data</small>}</section>}
       {!editing && fresh && (layers.bus || layers.rail) && <div className="position-key">
-        {layers.bus && <TransitSymbol rail={false} />}{layers.rail && <TransitSymbol rail />}
-        {mode === 'demo' ? 'Demo vehicles' : `CTA positions · ${age}s ago`}
+        {hasEstimates ? <><i className="estimate-key" aria-hidden="true" /> Estimated · CTA feed {age}s ago</> : <>
+          {layers.bus && <TransitSymbol rail={false} />}{layers.rail && <TransitSymbol rail />}
+          {mode === 'demo' ? 'Demo vehicles' : `CTA positions · ${age}s ago`}
+        </>}
       </div>}
       {!editing && <div className="map-bottom-note">{routesError ? <><span>{routes ? 'Route update unavailable · saved paths' : 'Route lines unavailable'}</span><button onClick={() => setAttempt(v => v + 1)}>Retry</button></> : <span>Route paths{routes ? ` · ${new Date(routes.imported_at).toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric' })}` : ' loading…'} · may exclude detours</span>}</div>}
     </>}

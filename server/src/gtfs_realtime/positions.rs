@@ -1,5 +1,5 @@
 //! CTA's independent, full-snapshot Vehicle Positions feed.
-use super::{TripDescriptor, envelope, observation_time, valid_label};
+use super::{TripDescriptor, envelope, motion::Model, observation_time, valid_label};
 use crate::{
     domain::{
         Age, BoardQuery, Freshness, Origin, PositionSnapshot, ProviderId, TransitPosition,
@@ -11,7 +11,7 @@ use crate::{
 use jiff::Timestamp;
 use prost::Message;
 use reqwest::Url;
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 #[derive(Clone, Message)]
 struct Entity {
@@ -31,6 +31,16 @@ struct VehiclePosition {
     position: Option<Coordinates>,
     #[prost(uint64, optional, tag = "5")]
     timestamp: Option<u64>,
+    #[prost(string, tag = "7")]
+    stop_id: String,
+    #[prost(message, optional, tag = "8")]
+    descriptor: Option<Descriptor>,
+}
+
+#[derive(Clone, Message)]
+struct Descriptor {
+    #[prost(string, tag = "1")]
+    id: String,
 }
 
 #[derive(Clone, Message)]
@@ -43,7 +53,11 @@ struct Coordinates {
     bearing: Option<f32>,
 }
 
-fn decode(bytes: &[u8], now: Timestamp) -> Result<PositionSnapshot, FeedError> {
+fn decode(
+    bytes: &[u8],
+    now: Timestamp,
+    model: Option<&Model>,
+) -> Result<PositionSnapshot, FeedError> {
     let (header, entities) = envelope(bytes)?;
     let observed = observation_time(header.timestamp, now).ok_or_else(FeedError::invalid)?;
     let freshness = Freshness::new(now, Some(observed), 90, 120);
@@ -73,7 +87,6 @@ fn decode(bytes: &[u8], now: Timestamp) -> Result<PositionSnapshot, FeedError> {
             || !(Origin { lat, lon }).valid()
             || !matches!(trip.schedule_relationship, 0..=2 | 5 | 6 | 8)
             || fresh.state != Age::Fresh
-            || !seen.insert(entity.id.clone())
         {
             continue;
         }
@@ -83,15 +96,34 @@ fn decode(bytes: &[u8], now: Timestamp) -> Result<PositionSnapshot, FeedError> {
         } else {
             ProviderId::CtaBus
         };
-        vehicles.push(TransitPosition {
-            id: entity.id,
+        // CTA bus entity IDs can change each poll and collide with rail runs.
+        let id = vehicle
+            .descriptor
+            .filter(|d| valid_label(&d.id) && d.id.len() <= 110)
+            .map_or(entity.id, |d| format!("{}:{}", provider_id.name(), d.id));
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let mut position = TransitPosition {
+            id,
             provider_id,
             route,
             lat,
             lon,
             bearing: point.bearing.filter(|v| (0.0..360.0).contains(v)),
+            estimate: Vec::new(),
             freshness: fresh,
-        });
+        };
+        if let Some(model) = model
+            && vehicle.timestamp.is_some()
+            && time <= observed
+            && time <= now
+        {
+            position.estimate = model
+                .predict(&trip, &position, &vehicle.stop_id)
+                .unwrap_or_default();
+        }
+        vehicles.push(position);
     }
     Ok(PositionSnapshot {
         freshness,
@@ -176,6 +208,18 @@ pub(crate) fn for_board(
 }
 
 pub(crate) async fn collect(state: AppState, key: String) {
+    // Load once off the runtime threads. A missing experiment must not take down CTA.
+    let model = if let Some(dir) = std::env::var_os("CTA_MOTION_DIR").filter(|v| !v.is_empty()) {
+        match tokio::task::spawn_blocking(move || Model::load(dir.as_ref())).await {
+            Ok(Ok(model)) => Some(Arc::new(model)),
+            _ => {
+                eprintln!("cta_motion_model_unavailable");
+                None
+            }
+        }
+    } else {
+        None
+    };
     let mut url =
         Url::parse("https://transitdata.transitchicago.com/GtfsRealtime/VehiclePositions.pb")
             .expect("constant CTA URL");
@@ -203,9 +247,14 @@ pub(crate) async fn collect(state: AppState, key: String) {
         }
         let started = tokio::time::Instant::now();
         let result = match transport::bytes(&state.client, url.clone(), 2_000_000).await {
-            Ok(bytes) => tokio::task::spawn_blocking(move || decode(&bytes, Timestamp::now()))
+            Ok(bytes) => {
+                let model = model.clone();
+                tokio::task::spawn_blocking(move || {
+                    decode(&bytes, Timestamp::now(), model.as_deref())
+                })
                 .await
-                .unwrap_or_else(|_| Err(FeedError::invalid())),
+                .unwrap_or_else(|_| Err(FeedError::invalid()))
+            }
             Err(error) => Err(error),
         };
         let delay = match result {
@@ -278,8 +327,40 @@ mod tests {
                     bearing: Some(90.0),
                 }),
                 timestamp: Some(timestamp),
+                ..Default::default()
             }),
         }
+    }
+
+    #[test]
+    fn descriptor_identity_survives_bus_renumbering_and_train_collisions() {
+        let now = Timestamp::from_second(TIMESTAMP as i64).unwrap();
+        let described = |id: &str, route: &str| {
+            let mut item = entity(id, route, TIMESTAMP, 41.94);
+            item.vehicle.as_mut().unwrap().descriptor = Some(Descriptor { id: "116".into() });
+            item
+        };
+        let message = feed(vec![
+            described("116", "Blue"),
+            described("116", "77"),
+            described("117", "77"),
+        ]);
+        let before = decode(&message.encode_to_vec(), now, None).unwrap();
+        let after = decode(
+            &feed(vec![described("55", "77")]).encode_to_vec(),
+            now,
+            None,
+        )
+        .unwrap();
+        assert_eq!(before.vehicles.len(), 2);
+        assert_ne!(before.vehicles[0].id, before.vehicles[1].id);
+        assert_eq!(before.vehicles[1].id, after.vehicles[0].id);
+        assert!(
+            serde_json::to_value(&before.vehicles[1])
+                .unwrap()
+                .get("estimate")
+                .is_none()
+        );
     }
 
     #[test]
@@ -298,7 +379,7 @@ mod tests {
                 ..entity("gone", "Red", TIMESTAMP, 41.94)
             },
         ]);
-        let snapshot = decode(&message.encode_to_vec(), now).unwrap();
+        let snapshot = decode(&message.encode_to_vec(), now, None).unwrap();
         assert_eq!(snapshot.vehicles.len(), 2);
         assert_eq!(snapshot.vehicles[0].provider_id, ProviderId::CtaRail);
         assert_eq!(snapshot.vehicles[0].route, "Brown");
@@ -316,12 +397,13 @@ mod tests {
         assert!(
             decode(
                 &message.encode_to_vec(),
-                now + SignedDuration::from_secs(90)
+                now + SignedDuration::from_secs(90),
+                None
             )
             .is_err()
         );
         message.header.incrementality = 1;
-        assert!(decode(&message.encode_to_vec(), now).is_err());
+        assert!(decode(&message.encode_to_vec(), now, None).is_err());
     }
 
     #[tokio::test]
@@ -339,7 +421,7 @@ mod tests {
             entity("old", "Red", TIMESTAMP - 80, 41.94),
         ]);
         state.cache.write().await.positions =
-            Some(decode(&message.encode_to_vec(), now).unwrap().into());
+            Some(decode(&message.encode_to_vec(), now, None).unwrap().into());
         let mut body = json!({
             "selections": [{"id": "belmont", "place_id": "cta:rail_station:41320", "route": "Red", "limit": 2}],
             "vehicle_rules": []

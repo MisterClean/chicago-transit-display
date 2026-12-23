@@ -14,6 +14,18 @@ const base = {
 const patch = { seq: 1, next_poll_after_s: 30, server_time: now.toISOString(), cards: [null] };
 
 describe('board delivery', () => {
+  it('keeps the current forecast across card updates and drops it with the next raw report', () => {
+    const client = receiver(true);
+    const freshness = fresh({ source_observed_at: now.toISOString() });
+    const vehicle = { id: 'bus', route: '77', provider_id: 'cta_bus', lat: 41.94, lon: -87.65, freshness };
+    const estimate = [[30, 41.94, -87.652]];
+    client.receive({ ...base, positions: { freshness, vehicles: [{ ...vehicle, estimate }] } });
+    expect(client.receive(patch).transit_positions?.vehicles[0].estimate).toEqual(estimate);
+    const next = client.receive({ ...patch, seq: 2, positions: { freshness, vehicles: [{ ...vehicle, lon: -87.651 }] } });
+    expect(next.transit_positions?.vehicles[0].estimate).toBeUndefined();
+    expect(next.transit_positions?.vehicles[0].lon).toBe(-87.651);
+  });
+
   it('keeps unchanged data, applies a rename and explicitly clears expired positions', () => {
     const client = receiver(true);
     const first = client.receive(base);

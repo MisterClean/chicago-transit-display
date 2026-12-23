@@ -37,6 +37,8 @@
   box-shadow: 0 0 0 1px #10192b66, 0 2px 5px #0004;
 }
 .map-marker > svg { width: 76%; height: 76%; }
+.map-transit.is-estimated { border: 3px dashed #fff; }
+.estimate-key { width: 16px; height: 16px; border: 2px dashed currentColor; border-radius: 50%; }
 .map-marker:hover, .map-marker:focus-visible, .map-marker[aria-expanded=true] {
   outline: 3px solid var(--map-text); outline-offset: 2px; z-index: 6;
 }
